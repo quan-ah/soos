@@ -1,4 +1,4 @@
-package io.github.thuocke.soos
+package io.github.quan_ah.soos
 
 import android.app.Application
 import android.content.ClipData

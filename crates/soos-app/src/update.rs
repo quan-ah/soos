@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn is_release_url_pins_scheme_and_host() {
         assert!(is_release_url(
-            "https://github.com/thuocke/soos/releases/tag/v1.0"
+            "https://github.com/quan-ah/soos/releases/tag/v1.0"
         ));
 
         assert!(!is_release_url("http://github.com/owner/repo"));

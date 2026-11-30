@@ -1,7 +1,7 @@
 # Install Soos
 
 You have the download for your system from the
-[latest release](https://github.com/thuocke/soos/releases/latest). The
+[latest release](https://github.com/quan-ah/soos/releases/latest). The
 builds aren't code-signed yet, so Windows and macOS warn you the first time
 you open Soos; the steps below include the way past the warning.
 
@@ -40,7 +40,7 @@ If macOS says "Soos is damaged and can't be opened": that is the same
 warning on an older macOS, and the same steps work.
 If you moved Soos out of Applications: use its real path in step 5.
 If you use [Homebrew](https://brew.sh): run
-`brew install --cask thuocke/tap/soos` in place of every step above. It
+`brew install --cask quan-ah/tap/soos` in place of every step above. It
 clears the mark for you and links `soos-cli`.
 
 Your tabs and settings are kept in `~/Library/Application Support/Soos/`.

@@ -1,5 +1,5 @@
 //! The bridge between the Android app and soos-core. Kotlin's `Engine`
-//! object (`io.github.thuocke.soos.Engine`) declares the `external fun`s
+//! object (`io.github.quan_ah.soos.Engine`) declares the `external fun`s
 //! that the `Java_...` functions below implement; each one only converts
 //! its arguments and calls a plain function, so the host can test the logic
 //! without a JVM.
@@ -140,7 +140,7 @@ fn read(env: &mut JNIEnv, string: &JString) -> Option<String> {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_init<'l>(
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_init<'l>(
     mut env: JNIEnv<'l>,
     _class: JClass<'l>,
     rates_path: JString<'l>,
@@ -151,7 +151,7 @@ pub extern "system" fn Java_io_github_thuocke_soos_Engine_init<'l>(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_cancelOlderThan(
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_cancelOlderThan(
     _env: JNIEnv,
     _class: JClass,
     generation: jlong,
@@ -160,7 +160,7 @@ pub extern "system" fn Java_io_github_thuocke_soos_Engine_cancelOlderThan(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_recalc<'l>(
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_recalc<'l>(
     mut env: JNIEnv<'l>,
     _class: JClass<'l>,
     generation: jlong,
@@ -188,7 +188,7 @@ pub extern "system" fn Java_io_github_thuocke_soos_Engine_recalc<'l>(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_highlight<'l>(
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_highlight<'l>(
     mut env: JNIEnv<'l>,
     _class: JClass<'l>,
     text: JString<'l>,
@@ -209,7 +209,7 @@ pub extern "system" fn Java_io_github_thuocke_soos_Engine_highlight<'l>(
 /// Blocks for the network (5 seconds at most), so Kotlin calls it off the
 /// main thread.
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_refreshRates(
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_refreshRates(
     _env: JNIEnv,
     _class: JClass,
 ) {
@@ -218,7 +218,7 @@ pub extern "system" fn Java_io_github_thuocke_soos_Engine_refreshRates(
 
 /// How old the cached rates are in seconds, or -1 if there are none.
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_ratesAgeSeconds(
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_ratesAgeSeconds(
     _env: JNIEnv,
     _class: JClass,
 ) -> jlong {

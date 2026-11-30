@@ -14,10 +14,10 @@ edition = "2021"
 # CI's `msrv` job checks the workspace on exactly this version.
 rust-version = "1.95"
 license = "MIT"
-authors = ["Ruler (https://github.com/thuocke)"]
+authors = ["Quanah (https://github.com/quan-ah)"]
 # The app's update check builds its GitHub API URL from this, and the API
 # doesn't follow an account rename, so keep the owner current.
-repository = "https://github.com/thuocke/soos"
+repository = "https://github.com/quan-ah/soos"
 
 [profile.release]
 opt-level = "s"

@@ -6,7 +6,7 @@
   "Author": "soos",
   "Version": "1.1.0",
   "Language": "csharp",
-  "Website": "https://github.com/thuocke/soos",
+  "Website": "https://github.com/quan-ah/soos",
   "ExecuteFileName": "Community.PowerToys.Run.Plugin.Soos.dll",
   "IcoPathDark": "Images\\soos.dark.png",
   "IcoPathLight": "Images\\soos.light.png",

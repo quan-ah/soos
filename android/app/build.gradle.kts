@@ -12,12 +12,12 @@ val (major, minor, patch) = Regex("""(?m)^version = "(\d+)\.(\d+)\.(\d+)"""")
     .map { it.toInt() }
 
 android {
-    namespace = "io.github.thuocke.soos"
+    namespace = "io.github.quan_ah.soos"
     compileSdk = 37
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "io.github.thuocke.soos"
+        applicationId = "io.github.quan_ah.soos"
         minSdk = 26
         targetSdk = 37
         versionCode = major * 10_000 + minor * 100 + patch

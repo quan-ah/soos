@@ -272,7 +272,7 @@ wrote it: read the comments and docs in your diff before you commit.
    Apple silicon and Intel), a Linux `.tar.gz` and a signed Android `.apk`,
    and attaches them to a **draft** GitHub Release.
 5. Check the files, then publish the draft by hand.
-6. In [thuocke/homebrew-tap](https://github.com/thuocke/homebrew-tap),
+6. In [quan-ah/homebrew-tap](https://github.com/quan-ah/homebrew-tap),
    set `version` in `Casks/soos.rb` and its `sha256` to the new `Soos.dmg`'s
    (`shasum -a 256 Soos.dmg`), then push. Homebrew users get the release
    only after this step.
