@@ -7,10 +7,10 @@ use std::time::Instant;
 use eframe::egui::{self, text::LayoutJob};
 
 use crate::editor::{
-    caret_line, error_budget, layout_job, COLUMN_GAP, ERROR_HOLD, GUTTER_PAD, MAX_GUTTER_FRACTION,
-    MIN_GUTTER,
+    caret_line, error_budget, layout_job, result_layout_job, COLUMN_GAP, ERROR_HOLD, GUTTER_PAD,
+    MAX_GUTTER_FRACTION, MIN_GUTTER,
 };
-use crate::style::{mono, status_text, Palette, CHAR_WIDTH, LINE_HEIGHT};
+use crate::style::{mono, status_text, text_format, Palette, CHAR_WIDTH, LINE_HEIGHT};
 use crate::window::{modal_room, MODAL_GAP};
 
 pub(crate) const CONVERTERS_PAGE_WIDTH: f32 = 520.0;
@@ -73,7 +73,7 @@ pub(crate) fn converters_page(
 
             if text.is_empty() {
                 let hint =
-                    LayoutJob::simple_singleline(PLACEHOLDER.to_owned(), mono(), palette.comment);
+                    LayoutJob::single_section(PLACEHOLDER.to_owned(), text_format(palette.comment));
                 let galley = ui.fonts_mut(|f| f.layout_job(hint));
                 ui.painter()
                     .galley(output.galley_pos, galley, palette.comment);
@@ -115,8 +115,7 @@ pub(crate) fn converters_page(
                         error_budget(gutter_right, row_rect.right(), gutter_budget),
                     ),
                 };
-                let mut job = LayoutJob::simple(label.to_owned(), mono(), color, f32::INFINITY);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
+                let job = result_layout_job(label.to_owned(), mono(), color, budget);
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
                 let size = galley.rect.size();
                 let pos = egui::pos2(gutter_right - size.x, row_rect.top());

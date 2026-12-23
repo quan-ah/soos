@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.1.2"
 edition = "2021"
 # Set by egui/eframe 0.38. soos-core and soos-cli declare a lower one;
 # CI's `msrv` job checks the workspace on exactly this version.

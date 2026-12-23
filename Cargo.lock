@@ -3281,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "soos-android"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "jni",
  "serde_json",
@@ -3290,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "soos-app"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "eframe",
  "global-hotkey",
@@ -3305,7 +3305,7 @@ dependencies = [
 
 [[package]]
 name = "soos-cli"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "serde_json",
  "soos-core",
@@ -3313,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "soos-core"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "fend-core",
  "jiff",

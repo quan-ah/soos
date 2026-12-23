@@ -26,6 +26,19 @@ const STALE_DIM: f32 = 0.35;
 /// keystroke: half a line is usually an error (`5 k` before `5 kg`).
 pub(crate) const ERROR_HOLD: Duration = Duration::from_millis(900);
 
+/// One result-column label in the same `LINE_HEIGHT` as the editor beside it,
+/// so its baseline lines up with its expression's row.
+pub(crate) fn result_layout_job(
+    text: String,
+    font: egui::FontId,
+    color: egui::Color32,
+    budget: f32,
+) -> LayoutJob {
+    let mut job = LayoutJob::single_section(text, text_format_in(font, color));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
+    job
+}
+
 /// The whole buffer as a coloured `LayoutJob`, using soos-core's
 /// highlighter so colours follow what each line actually does.
 pub(crate) fn build_layout_job(text: &str, wrap_width: f32, palette: Palette) -> LayoutJob {
@@ -259,13 +272,8 @@ impl SoosApp {
                             } else {
                                 mono()
                             };
-                            let mut job = LayoutJob::simple(
-                                cell.shown.text.clone(),
-                                font,
-                                color,
-                                f32::INFINITY,
-                            );
-                            job.wrap = egui::text::TextWrapping::truncate_at_width(budget);
+                            let job =
+                                result_layout_job(cell.shown.text.clone(), font, color, budget);
                             let galley = ui.fonts_mut(|f| f.layout_job(job));
                             let width = galley.rect.width();
                             let pos = egui::pos2(gutter_right - width, row_rect.top());
@@ -379,5 +387,46 @@ mod tests {
         assert_eq!(caret_line("1\n22\n3", at(4)), Some(1));
         assert_eq!(caret_line("1\n22\n3", at(5)), Some(2));
         assert_eq!(caret_line("1", None), None);
+    }
+
+    /// Both columns must share a baseline and sit centred inside `LINE_HEIGHT`,
+    /// not shifted by mismatched `line_height` or double-applied vertical tweaks.
+    #[test]
+    fn result_column_shares_baseline_and_centers_with_editor() {
+        let ctx = egui::Context::default();
+        crate::style::install_fonts(&ctx);
+        ctx.begin_pass(egui::RawInput::default());
+
+        let left = ctx
+            .fonts_mut(|f| f.layout_job(build_layout_job("10+1*2", f32::INFINITY, Palette::DARK)));
+        let right = ctx.fonts_mut(|f| {
+            f.layout_job(result_layout_job(
+                "12".to_owned(),
+                mono(),
+                Palette::DARK.result,
+                f32::INFINITY,
+            ))
+        });
+        let right_bold = ctx.fonts_mut(|f| {
+            f.layout_job(result_layout_job(
+                "12".to_owned(),
+                mono_bold(),
+                Palette::DARK.result,
+                f32::INFINITY,
+            ))
+        });
+
+        let baseline = |g: &egui::Galley| g.rows[0].row.glyphs[0].pos.y;
+        assert_eq!(baseline(&left), baseline(&right));
+        assert_eq!(baseline(&left), baseline(&right_bold));
+
+        // Ink should sit near the vertical centre of the row, not pushed to the bottom.
+        let glyph = &left.rows[0].row.glyphs[0];
+        let ink_center = glyph.pos.y + glyph.uv_rect.offset.y + glyph.uv_rect.size.y / 2.0;
+        let row_center = left.rows[0].size.y / 2.0;
+        assert!(
+            (ink_center - row_center).abs() < 2.0,
+            "ink_center={ink_center}, row_center={row_center}"
+        );
     }
 }

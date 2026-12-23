@@ -24,10 +24,6 @@ pub(crate) fn mono_bold() -> FontId {
 const BOLD: &str = "bold";
 
 pub(crate) const LINE_HEIGHT: f32 = FONT_SIZE * 1.75;
-/// With a tall `LINE_HEIGHT`, epaint puts the extra leading below the
-/// glyphs, so text sits high in its row. This moves the glyphs (not the row
-/// or the caret) down. Set by eye for JetBrains Mono at `FONT_SIZE`.
-pub(crate) const GLYPH_Y_OFFSET: f32 = 4.0;
 
 pub(crate) const JETBRAINS_MONO_REGULAR: &[u8] =
     include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
@@ -45,17 +41,13 @@ pub(crate) const DEJAVU_CURRENCY: &[u8] =
 /// the whole app is in JetBrains Mono.
 pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::empty();
-    let tweak = egui::FontTweak {
-        y_offset: GLYPH_Y_OFFSET,
-        ..Default::default()
-    };
     for (name, bytes) in [
         ("JetBrainsMono", JETBRAINS_MONO_REGULAR),
         ("JetBrainsMonoBold", JETBRAINS_MONO_BOLD),
     ] {
         fonts.font_data.insert(
             name.to_owned(),
-            Arc::new(egui::FontData::from_static(bytes).tweak(tweak.clone())),
+            Arc::new(egui::FontData::from_static(bytes)),
         );
     }
     fonts.font_data.insert(
