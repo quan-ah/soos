@@ -1,4 +1,4 @@
-package io.github.thuocke.soos
+package io.github.quan_ah.soos
 
 import java.io.File
 import java.io.FileOutputStream
@@ -105,4 +105,45 @@ fun tabTitle(text: String, position: Int): String {
     var title = line?.trimStart('#') ?: ""
     while (title.startsWith("//")) title = title.removePrefix("//")
     return title.trim().ifEmpty { "Tab ${position + 1}" }
+}
+
+/** The open tabs and the active index; never empty once initialised. */
+data class TabList<T>(val tabs: List<T>, val active: Int) {
+    /** Appends a new tab and selects it, or returns `null` at [MAX_TABS]. */
+    fun add(create: () -> T): TabList<T>? {
+        if (tabs.size >= MAX_TABS) return null
+        val next = tabs + create()
+        return TabList(next, next.lastIndex)
+    }
+
+    /** Removes the tab at `index`, selecting its neighbour, or a `fallback` if it was the last. */
+    fun close(index: Int, fallback: () -> T): TabList<T> {
+        val next = tabs.toMutableList().also { it.removeAt(index) }
+        if (next.isEmpty()) next.add(fallback())
+        val nextActive = if (index < active) active - 1 else active.coerceAtMost(next.lastIndex)
+        return TabList(next, nextActive)
+    }
+
+    /** Re-inserts `tab` at `index` and selects it, or returns `null` at [MAX_TABS]. */
+    fun undoClose(tab: T, index: Int): TabList<T>? {
+        if (tabs.size >= MAX_TABS) return null
+        val at = index.coerceIn(0, tabs.size)
+        val next = tabs.toMutableList().also { it.add(at, tab) }
+        return TabList(next, at)
+    }
+}
+
+/** Outcome of checking the launch crash guard for the active tab. */
+data class PauseCheck(val shouldPause: Boolean, val nextPaused: Pair<Long, String>?)
+
+/**
+ * Matches the active tab against the launch crash guard: pauses while the
+ * crashed `(id, text)` is unchanged, clears once that tab is edited, and
+ * keeps the guard while another tab is active.
+ */
+fun checkPaused(paused: Pair<Long, String>?, id: Long, text: String): PauseCheck = when {
+    paused == null -> PauseCheck(shouldPause = false, nextPaused = null)
+    paused.first == id && paused.second == text -> PauseCheck(shouldPause = true, nextPaused = paused)
+    paused.first == id -> PauseCheck(shouldPause = false, nextPaused = null)
+    else -> PauseCheck(shouldPause = false, nextPaused = paused)
 }

@@ -1,4 +1,4 @@
-package io.github.thuocke.soos
+package io.github.quan_ah.soos
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable

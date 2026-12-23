@@ -7,18 +7,18 @@
 A calculator you type into like a notepad, for Windows, macOS, Linux and
 Android: each line is a calculation, and its answer shows beside it.
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D6?logo=windows&logoColor=white)](https://github.com/thuocke/soos/releases/latest/download/soos-windows-x86_64.zip)
-[![Download for macOS](https://img.shields.io/badge/Download-macOS-000000?logo=apple&logoColor=white)](https://github.com/thuocke/soos/releases/latest/download/Soos.dmg)
-[![Download for Linux](https://img.shields.io/badge/Download-Linux-FCC624?logo=linux&logoColor=black)](https://github.com/thuocke/soos/releases/latest/download/soos-linux-x86_64.tar.gz)
-[![Download for Android](https://img.shields.io/badge/Download-Android-3DDC84?logo=android&logoColor=white)](https://github.com/thuocke/soos/releases/latest/download/soos-android.apk)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D6?logo=windows&logoColor=white)](https://github.com/quan-ah/soos/releases/latest/download/soos-windows-x86_64.zip)
+[![Download for macOS](https://img.shields.io/badge/Download-macOS-000000?logo=apple&logoColor=white)](https://github.com/quan-ah/soos/releases/latest/download/Soos.dmg)
+[![Download for Linux](https://img.shields.io/badge/Download-Linux-FCC624?logo=linux&logoColor=black)](https://github.com/quan-ah/soos/releases/latest/download/soos-linux-x86_64.tar.gz)
+[![Download for Android](https://img.shields.io/badge/Download-Android-3DDC84?logo=android&logoColor=white)](https://github.com/quan-ah/soos/releases/latest/download/soos-android.apk)
 
 Windows 64-bit (Intel or AMD) · macOS (Apple silicon or Intel) · Linux
 64-bit (Intel or AMD) · Android 8 or newer (64-bit)
 
 ![Soos adding up rent, food and a bus pass, then a variable, prev and avg](assets/screenshot.png)
 
-[![CI](https://img.shields.io/github/actions/workflow/status/thuocke/soos/ci.yml)](https://github.com/thuocke/soos/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/thuocke/soos)](https://github.com/thuocke/soos/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/quan-ah/soos/ci.yml)](https://github.com/quan-ah/soos/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/quan-ah/soos)](https://github.com/quan-ah/soos/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
@@ -27,10 +27,10 @@ Windows 64-bit (Intel or AMD) · macOS (Apple silicon or Intel) · Linux
 
 | Platform | How |
 |---|---|
-| Windows | Download [`soos-windows-x86_64.zip`](https://github.com/thuocke/soos/releases/latest/download/soos-windows-x86_64.zip), extract it to a folder you'll keep, and run `soos-app.exe`. Soos saves your tabs in a `data` folder beside it. |
-| macOS | Download [`Soos.dmg`](https://github.com/thuocke/soos/releases/latest/download/Soos.dmg) and drag Soos to Applications. Or run `brew install --cask thuocke/tap/soos`, which also puts `soos-cli` on your `PATH`. |
-| Linux | Download [`soos-linux-x86_64.tar.gz`](https://github.com/thuocke/soos/releases/latest/download/soos-linux-x86_64.tar.gz), extract it to a folder you can write to, and run `soos-app`. |
-| Android | Download [`soos-android.apk`](https://github.com/thuocke/soos/releases/latest/download/soos-android.apk) and open it. Allow your browser or Files app to install apps when Android asks. Soos isn't on Google Play. |
+| Windows | Download [`soos-windows-x86_64.zip`](https://github.com/quan-ah/soos/releases/latest/download/soos-windows-x86_64.zip), extract it to a folder you'll keep, and run `soos-app.exe`. Soos saves your tabs in a `data` folder beside it. |
+| macOS | Download [`Soos.dmg`](https://github.com/quan-ah/soos/releases/latest/download/Soos.dmg) and drag Soos to Applications. Or run `brew install --cask quan-ah/tap/soos`, which also puts `soos-cli` on your `PATH`. |
+| Linux | Download [`soos-linux-x86_64.tar.gz`](https://github.com/quan-ah/soos/releases/latest/download/soos-linux-x86_64.tar.gz), extract it to a folder you can write to, and run `soos-app`. |
+| Android | Download [`soos-android.apk`](https://github.com/quan-ah/soos/releases/latest/download/soos-android.apk) and open it. Allow your browser or Files app to install apps when Android asks. Soos isn't on Google Play. |
 
 Soos isn't signed yet, so Windows and macOS warn you the first time you open
 it: [Install Soos](docs/install-help.md) has the steps past the warning.
@@ -107,7 +107,7 @@ you click **Version** in `settings`.
 Install Rust 1.95 or newer, then:
 
 ```
-git clone https://github.com/thuocke/soos.git
+git clone https://github.com/quan-ah/soos.git
 cd soos
 cargo build --release -p soos-app -p soos-cli
 ```

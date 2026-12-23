@@ -92,11 +92,10 @@ const NOT_A_UNIT: &[&str] = &["in", "to", "as", "of", "on", "off", "into", "mod"
 
 /// `5 300` or `1 000 000`: a number written with spaces between its
 /// thousands, which fend rejects. A group must be exactly three digits, so
-/// `5 3000` stays an error. The `pre` and `post` characters stand in for
+/// `5 3000` stays an error. The surrounding boundary classes stand in for
 /// the lookaround `regex` doesn't have.
 static SPACED_DIGITS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?P<pre>^|[^\p{L}\p{N}_.,])(?P<num>\d{1,3}(?: \d{3})+)(?P<post>$|[^\p{L}\p{N}_,])")
-        .unwrap()
+    Regex::new(r"(?:^|[^\p{L}\p{N}_.,])(?P<num>\d{1,3}(?: \d{3})+)(?:$|[^\p{L}\p{N}_,])").unwrap()
 });
 
 static PERCENT_ON: LazyLock<Regex> =
@@ -233,14 +232,7 @@ pub(crate) fn rewrite(
     is_percent: &dyn Fn(&str) -> bool,
 ) -> Rewritten {
     // Before the currency symbols, so `$5 300` is one amount.
-    let expr = SPACED_DIGITS.replace_all(expr, |caps: &Captures| {
-        format!(
-            "{}{}{}",
-            &caps["pre"],
-            caps["num"].replace(' ', ""),
-            &caps["post"]
-        )
-    });
+    let expr = join_spaced_digits(expr);
     // An amount is one operand: `$1200 / $40` is 30, not `30 USD^2`, and
     // `$5^2` is 25 USD^2. A letter after the number (`$5m`) leaves it bare,
     // so it stays the unknown unit it is.
@@ -307,6 +299,13 @@ pub(crate) fn rewrite(
             format!("{kind} {unit}")
         })
         .into_owned();
+    // Before `group_divisors`, so `10 m / 2 in` becomes `10 m / (2 inch)`
+    // rather than `(10 m / 2) * inch`.
+    let expr = IN_AS_TARGET.replace(&expr, "${kw} inch").into_owned();
+    let expr = FEET_AND_INCHES
+        .replace_all(&expr, "(${ft} ft + ${in} inch)${after}")
+        .into_owned();
+    let expr = rewrite_bare_inches(&expr);
     // After the two-word unit rewrites: `/ 5 sq m` groups as `/ (5 square) m`,
     // which fend reads as 5 m^2.
     let expr = group_divisors(&expr, holds_a_unit);
@@ -323,18 +322,11 @@ pub(crate) fn rewrite(
     let expr = TRIG_WITH_UNIT
         .replace_all(&expr, "${f}(${n} ${u})")
         .into_owned();
-    let expr = IN_AS_TARGET.replace(&expr, "${kw} inch").into_owned();
-    let expr = FEET_AND_INCHES
-        .replace_all(&expr, "(${ft} ft + ${in} inch)${after}")
-        .into_owned();
-    let expr = BARE_INCHES
-        .replace_all(&expr, "${n} inch${after}")
-        .into_owned();
     let expr = CLOCK_DIFFERENCE
         .replace_all(&expr, |caps: &Captures| {
             match (clock_time(&caps["a"]), clock_time(&caps["b"])) {
                 (Some(a), Some(b)) => {
-                    let minutes = (a - b).num_minutes();
+                    let minutes = a.duration_since(b).as_mins();
                     // Whole hours read as hours; the rest stay in minutes.
                     if minutes % 60 == 0 {
                         format!("({} hours)", minutes / 60)
@@ -362,7 +354,10 @@ pub(crate) fn rewrite(
     }
     let phrase = percent_in_brackets(&phrase);
     let done = |rewritten: String| Rewritten {
-        expr: format!("{assign}{}", percent_of_the_left(&rewritten, is_percent)),
+        expr: format!(
+            "{assign}{}",
+            percent_factors(&percent_of_the_left(&rewritten, is_percent))
+        ),
         percent_var: None,
     };
 
@@ -385,13 +380,39 @@ pub(crate) fn rewrite(
             };
         }
     }
-    Rewritten {
-        expr: format!(
-            "{assign}{}",
-            percent_factors(&percent_of_the_left(&percent_in_brackets(&rhs), is_percent))
-        ),
-        percent_var: None,
+    done(percent_in_brackets(&rhs))
+}
+
+/// Join [`SPACED_DIGITS`] matches without consuming their trailing
+/// delimiter, so adjacent operands like `1 000+2 000` both match.
+fn join_spaced_digits(expr: &str) -> String {
+    let mut out = String::with_capacity(expr.len());
+    let mut pos = 0;
+    while let Some(caps) = SPACED_DIGITS.captures_at(expr, pos) {
+        let num = caps.name("num").unwrap();
+        out.push_str(&expr[pos..num.start()]);
+        out.push_str(&num.as_str().replace(' ', ""));
+        pos = num.end();
     }
+    out.push_str(&expr[pos..]);
+    out
+}
+
+/// Rewrite [`BARE_INCHES`] matches without consuming `after`, so adjacent
+/// operands like `3 in+2 in` both match.
+fn rewrite_bare_inches(expr: &str) -> String {
+    let mut out = String::with_capacity(expr.len());
+    let mut pos = 0;
+    while let Some(caps) = BARE_INCHES.captures_at(expr, pos) {
+        let n = caps.name("n").unwrap();
+        let after = caps.name("after").unwrap();
+        out.push_str(&expr[pos..n.start()]);
+        out.push_str(n.as_str());
+        out.push_str(" inch");
+        pos = after.start();
+    }
+    out.push_str(&expr[pos..]);
+    out
 }
 
 /// `P% of/on/off what is X`, `P% on X` or `P% off X` in fend's terms, or
@@ -592,13 +613,15 @@ pub(crate) fn split_conversion(expr: &str) -> (&str, &str) {
 }
 
 /// [`DIVIDED_BY_A_QUANTITY`] on every `/` in `expr`. A match uses up the
-/// letter that the next one's left side needs (`a / 2 m / 3 s`), so it is
-/// applied again until nothing changes; three passes cover any chain. The
-/// name on the left must hold a unit: with `x = 10`, `x / 2 m` is 5 m, as
-/// `10 / 2 m` is, and `pi / 2 rad` keeps fend's reading too.
+/// letter that the next one's left side needs (`a / 2 m / 3 s`), so it
+/// loops until nothing changes. Each rewrite puts `(` after `/`, so every
+/// pass strictly reduces the number of `/` followed by a digit and the loop
+/// always terminates. The name on the left must hold a unit: with `x = 10`,
+/// `x / 2 m` is 5 m, as `10 / 2 m` is, and `pi / 2 rad` keeps fend's
+/// reading too.
 fn group_divisors(expr: &str, holds_a_unit: &dyn Fn(&str) -> bool) -> String {
     let mut current = expr.to_string();
-    for _ in 0..3 {
+    loop {
         let next = DIVIDED_BY_A_QUANTITY.replace_all(&current, |caps: &Captures| {
             let first_word: String = caps["unit"]
                 .chars()
@@ -636,6 +659,8 @@ fn group_divisors(expr: &str, holds_a_unit: &dyn Fn(&str) -> bool) -> String {
 /// (`20% / 2`) and a variable holding a percent (`2 * fee`) stay percents,
 /// and `10 % 3` is modulo, not a percent.
 fn percent_factors(expr: &str) -> String {
+    static CONVERSION_AFTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"^(?i:{CONVERT_KW}|into)\b")).unwrap());
     let mut out = String::with_capacity(expr.len());
     let mut copied = 0;
     for caps in PERCENT_LITERAL.captures_iter(expr) {
@@ -647,7 +672,8 @@ fn percent_factors(expr: &str) -> String {
             .next_back()
             .is_some_and(|c| c.is_alphanumeric() || c == '.' || c == '_');
         let is_percent = after.is_empty()
-            || after.starts_with(['+', '-', '*', '/', ')', ',', '^', '\u{d7}', '\u{f7}']);
+            || after.starts_with(['+', '-', '*', '/', ')', ',', '^', '\u{d7}', '\u{f7}'])
+            || CONVERSION_AFTER.is_match(after);
         if inside_a_token || !is_percent {
             continue;
         }
@@ -819,6 +845,8 @@ mod tests {
         assert_eq!(rewrite("5 ft 11").expr, "(5 ft + 11 inch)");
         assert_eq!(rewrite("5 ft 11 in cm").expr, "(5 ft + 11 inch) in cm");
         assert_eq!(rewrite("3 in + 2 in").expr, "3 inch + 2 inch");
+        assert_eq!(rewrite("3 in+2 in").expr, "3 inch+2 inch");
+        assert_eq!(rewrite("3 in+2 in+1 in").expr, "3 inch+2 inch+1 inch");
         assert_eq!(rewrite("20 in in cm").expr, "20 inch in cm");
         // `in` as a conversion stays one.
         assert_eq!(rewrite("20 inches in cm").expr, "20 inches in cm");
@@ -834,6 +862,23 @@ mod tests {
         assert_eq!(rewrite("1 + 100 / 20%").expr, "1 + 100 / (20/100)");
         assert_eq!(rewrite("4 ^ 50%").expr, "4 ^ (50/100)");
         assert_eq!(rewrite("x = 100 * 15%").expr, "x = 100 * (15/100)");
+        assert_eq!(rewrite("100 m * 15% in cm").expr, "100 m * (15/100) in cm");
+        assert_eq!(
+            rewrite("$100 * 15% in EUR").expr,
+            "(100 USD) * (15/100) in EUR"
+        );
+        assert_eq!(
+            rewrite("100 m * 15% into cm").expr,
+            "100 m * (15/100) to cm"
+        );
+        assert_eq!(
+            rewrite("10% on (100 / 20%)").expr,
+            "((100 / (20/100))) + (10)% of ((100 / (20/100)))"
+        );
+        assert_eq!(
+            rewrite("100 / 20% as a % of 1000").expr,
+            "((100 / (20/100)) / (1000) * 100)%"
+        );
     }
 
     #[test]
@@ -905,6 +950,11 @@ mod tests {
             ("x = 6 m / 2 s", "x = 6 m / (2 s)"),
             ("100 m^2 / 5 sq m", "100 m^2 / (5 square) m"),
             ("10 ml / 2 tea spoons", "10 ml / (2 teaspoons)"),
+            ("10 m / 2 in", "10 m / (2 inch)"),
+            (
+                "100 W / 2 m / 3 s / 4 kg / 5 A",
+                "100 W / (2 m) / (3 s) / (4 kg) / (5 A)",
+            ),
         ] {
             assert_eq!(rewrite(typed).expr, grouped, "{typed}");
         }
@@ -1042,6 +1092,8 @@ mod tests {
     fn rewrite_joins_a_number_spaced_into_thousands() {
         assert_eq!(rewrite("5 300 in sci").expr, "5300 in sci");
         assert_eq!(rewrite("1 000 000 + 1").expr, "1000000 + 1");
+        assert_eq!(rewrite("1 000+2 000").expr, "1000+2000");
+        assert_eq!(rewrite("1 000+2 000+3 000").expr, "1000+2000+3000");
         assert_eq!(rewrite("5 300.5").expr, "5300.5");
         assert_eq!(rewrite("$5 300").expr, "(5300 USD)");
         // Not groups of three, or part of a name or a unit.

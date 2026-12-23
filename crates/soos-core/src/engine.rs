@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, LazyLock};
 
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 use regex::Regex;
 
 use crate::error::LineError;
@@ -164,7 +164,7 @@ pub(crate) fn expr_nesting_depth(expr: &str) -> Option<usize> {
 
 /// [`eval_line_at`] against the current time.
 pub(crate) fn eval_line(ctx: &mut fend_core::Context, expr: &str) -> Result<Evaluated, LineError> {
-    eval_line_at(ctx, expr, Local::now())
+    eval_line_at(ctx, expr, &ZonedDateTime::now())
 }
 
 /// Evaluate one classified expression line. Assignments persist in `ctx`,
@@ -172,7 +172,7 @@ pub(crate) fn eval_line(ctx: &mut fend_core::Context, expr: &str) -> Result<Eval
 pub(crate) fn eval_line_at(
     ctx: &mut fend_core::Context,
     expr: &str,
-    now: DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> Result<Evaluated, LineError> {
     if let Some(date) = preprocess::eval_date(expr, now) {
         return date.map(|display| Evaluated {
@@ -272,6 +272,9 @@ fn unknown_place(ctx: &fend_core::Context, expr: &str) -> Option<LineError> {
         Regex::new(r"(?i)\s(?:in|to)\s+(?P<place>[A-Za-z][A-Za-z_ /]*?)\s*$").unwrap()
     });
     let place = &PLACE.captures(expr)?["place"];
+    if !expr_nesting_depth(place).is_some_and(|d| d <= MAX_EXPR_NESTING_DEPTH) {
+        return None;
+    }
     let error =
         fend_core::evaluate_with_interrupt(place, &mut ctx.clone(), &Deadline::new(EVAL_TIMEOUT))
             .err()?;
@@ -282,9 +285,10 @@ fn unknown_place(ctx: &fend_core::Context, expr: &str) -> Option<LineError> {
 
 /// Whether `expr` holds a percent (`5%`, `fee` with `fee = 8%`), so a typed
 /// percent after it adds to it (see [`preprocess::rewrite`]). Evaluated on a
-/// copy of the context, once the guard has passed it.
+/// copy of the context, once the nesting cap and guard have passed it.
 fn is_a_percent(ctx: &fend_core::Context, expr: &str) -> bool {
-    guard::check(ctx, expr).is_ok()
+    expr_nesting_depth(expr).is_some_and(|d| d <= MAX_EXPR_NESTING_DEPTH)
+        && guard::check(ctx, expr).is_ok()
         && fend_core::evaluate_with_interrupt(expr, &mut ctx.clone(), &Deadline::new(EVAL_TIMEOUT))
             .is_ok_and(|r| r.get_main_result().ends_with('%'))
 }
@@ -816,11 +820,13 @@ mod tests {
     /// One day taken from another is the days between, which fend can use.
     #[test]
     fn a_day_minus_a_day_is_the_days_between() {
-        use chrono::TimeZone;
-        let now = Local.with_ymd_and_hms(2026, 10, 12, 9, 0, 0).unwrap();
+        let now = jiff::civil::date(2026, 10, 12)
+            .at(9, 0, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .unwrap();
         let mut ctx = fend_core::Context::new();
         let shown = |ctx: &mut fend_core::Context, expr: &str| {
-            eval_line_at(ctx, expr, now)
+            eval_line_at(ctx, expr, &now)
                 .map(|e| e.display)
                 .map_err(|e| e.short())
         };
@@ -1133,6 +1139,30 @@ mod tests {
         let deep: String =
             "(".repeat(MAX_EXPR_NESTING_DEPTH + 1) + "1" + &")".repeat(MAX_EXPR_NESTING_DEPTH + 1);
         assert_eq!(eval(&mut ctx, &deep), Err("too nested".to_string()));
+    }
+
+    /// Pre-evaluation probes (`is_a_percent`, `unknown_place`) enforce the
+    /// same length and nesting caps so deeply nested input never reaches fend.
+    #[test]
+    fn probes_respect_nesting_and_length_caps() {
+        let mut ctx = fend_core::Context::new();
+        let deep_percent = "(".repeat(20_000) + "1" + &")".repeat(20_000) + " + 5%";
+        assert_eq!(eval(&mut ctx, &deep_percent), Err("too long".to_string()));
+        let nested_percent = "(".repeat(MAX_EXPR_NESTING_DEPTH + 1)
+            + "1"
+            + &")".repeat(MAX_EXPR_NESTING_DEPTH + 1)
+            + " + 5%";
+        assert_eq!(
+            eval(&mut ctx, &nested_percent),
+            Err("too nested".to_string())
+        );
+
+        let long_place = "3PM in ".to_string() + &"a/".repeat(20_000) + "a";
+        let err = eval_line(&mut ctx, &long_place).err().unwrap();
+        assert_eq!(err.short(), "unsupported time");
+        let deep_place = "3PM in ".to_string() + &"a/".repeat(MAX_EXPR_NESTING_DEPTH + 1) + "a";
+        let err = eval_line(&mut ctx, &deep_place).err().unwrap();
+        assert_eq!(err.short(), "unsupported time");
     }
 
     /// A typed percent after an amount is a percent of it. One before it, or

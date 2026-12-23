@@ -37,7 +37,5 @@ mod lines;
 mod phrasing;
 
 pub(crate) use dates::{date_differences, eval_date};
-pub(crate) use lines::{
-    after_label, classify, is_label, INLINE_QUOTED_NOTE, TRAILING_LINE_COMMENT,
-};
+pub(crate) use lines::{after_label, classify, is_label, COMMENT_OR_NOTE};
 pub(crate) use phrasing::{rewrite, split_conversion, CONVERT_KW, INTO_WORD, OPERATOR_WORD};

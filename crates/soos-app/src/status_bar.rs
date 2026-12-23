@@ -330,7 +330,7 @@ fn setting_row(ui: &mut egui::Ui, palette: Palette, label: &str, value: &str) ->
             .galley(value_pos, value_galley, palette.keyword);
     }
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{label}: {value}"))
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{label}: {value}"))
     });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -359,7 +359,7 @@ fn paint_message(ui: &mut egui::Ui, row: egui::Rect, free: (f32, f32), message: 
     } else {
         egui::Sense::hover()
     };
-    let mut response = ui.interact(rect, ui.id().with("message"), sense);
+    let mut response = ui.interact(rect, ui.scope_id().with("message"), sense);
     if elided {
         response = response.on_hover_text(&message.text);
     }

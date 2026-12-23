@@ -7,13 +7,11 @@ use regex::Regex;
 
 use crate::LineResult;
 
-/// A `//` comment, to the end of the line. This and the next are
+/// A `"quoted note"` or a `//` comment to the end of the line, matched
+/// left to right so `//` inside quotes doesn't cut the line short.
 /// `pub(crate)` so [`crate::highlight`] colours exactly what is stripped.
-pub(crate) static TRAILING_LINE_COMMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"//.*$").unwrap());
-
-pub(crate) static INLINE_QUOTED_NOTE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""[^"]*""#).unwrap());
+pub(crate) static COMMENT_OR_NOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""[^"]*"|//.*$"#).unwrap());
 
 /// What a label may say before its colon: a letter first, then letters,
 /// digits, spaces and a little punctuation (`Week 2`, `Rent (monthly)`,
@@ -61,8 +59,7 @@ pub(crate) fn classify(raw: &str) -> Result<String, LineResult> {
     }
     let trimmed = after_label(trimmed).map_or(trimmed, |rest| rest.as_str());
 
-    let mut expr = TRAILING_LINE_COMMENT.replace(trimmed, "").into_owned();
-    expr = INLINE_QUOTED_NOTE.replace_all(&expr, "").into_owned();
+    let expr = COMMENT_OR_NOTE.replace_all(trimmed, "");
     let expr = expr.trim().to_string();
     if expr.is_empty() {
         return Err(LineResult::Blank);
@@ -112,6 +109,19 @@ mod tests {
     fn classify_strips_trailing_and_inline_comments() {
         assert_eq!(classify("1 + 1 // trailing"), Ok("1 + 1".into()));
         assert_eq!(classify(r#"1 + 1 "inline note""#), Ok("1 + 1".into()));
+    }
+
+    #[test]
+    fn classify_keeps_slashes_inside_quoted_notes() {
+        assert_eq!(
+            classify(r#"100 "https://example.com" + 50"#),
+            Ok("100  + 50".into())
+        );
+        assert_eq!(classify(r#"100 "a // b" + 50"#), Ok("100  + 50".into()));
+        assert_eq!(
+            classify(r#"100 "a // b" + 50 // trailing "note""#),
+            Ok("100  + 50".into())
+        );
     }
 
     #[test]

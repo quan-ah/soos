@@ -1,5 +1,5 @@
 //! The bridge between the Android app and soos-core. Kotlin's `Engine`
-//! object (`io.github.thuocke.soos.Engine`) declares the `external fun`s
+//! object (`io.github.quan_ah.soos.Engine`) declares the `external fun`s
 //! that the `Java_...` functions below implement; each one only converts
 //! its arguments and calls a plain function, so the host can test the logic
 //! without a JVM.
@@ -19,9 +19,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jintArray, jlong, jstring, JNI_TRUE};
-use jni::JNIEnv;
+use jni::errors::LogErrorAndDefault;
+use jni::objects::{JClass, JIntArray, JString};
+use jni::sys::{jboolean, jlong, JNI_TRUE};
+use jni::{Env, EnvUnowned};
 use serde_json::{json, Value};
 use soos_core::currency::RateSource;
 use soos_core::format::{result_cells, swap_separators};
@@ -135,24 +136,28 @@ fn recalc(
 }
 
 /// A Java string as a Rust one; `None` if the JVM has an exception pending.
-fn read(env: &mut JNIEnv, string: &JString) -> Option<String> {
-    env.get_string(string).ok().map(String::from)
+fn read(env: &mut Env, string: &JString) -> Option<String> {
+    string.try_to_string(env).ok()
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_init<'l>(
-    mut env: JNIEnv<'l>,
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_init<'l>(
+    mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     rates_path: JString<'l>,
 ) {
-    if let Some(path) = read(&mut env, &rates_path) {
-        init(&path);
-    }
+    env.with_env(|env| -> jni::errors::Result<()> {
+        if let Some(path) = read(env, &rates_path) {
+            init(&path);
+        }
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>();
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_cancelOlderThan(
-    _env: JNIEnv,
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_cancelOlderThan(
+    _env: EnvUnowned,
     _class: JClass,
     generation: jlong,
 ) {
@@ -160,57 +165,63 @@ pub extern "system" fn Java_io_github_thuocke_soos_Engine_cancelOlderThan(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_recalc<'l>(
-    mut env: JNIEnv<'l>,
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_recalc<'l>(
+    mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     generation: jlong,
     text: JString<'l>,
     converters_text: JString<'l>,
     high_precision: jboolean,
     decimal_comma: jboolean,
-) -> jstring {
-    let (Some(text), Some(converters_text)) =
-        (read(&mut env, &text), read(&mut env, &converters_text))
-    else {
-        return std::ptr::null_mut();
-    };
-    let generation = generation as u64;
-    recalc(
-        &text,
-        &converters_text,
-        high_precision == JNI_TRUE,
-        decimal_comma == JNI_TRUE,
-        rates(),
-        move || NEWEST.load(Ordering::Relaxed) != generation,
-    )
-    .and_then(|json| env.new_string(json).ok())
-    .map_or(std::ptr::null_mut(), JString::into_raw)
+) -> JString<'l> {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let (Some(text), Some(converters_text)) = (read(env, &text), read(env, &converters_text))
+        else {
+            return Ok(JString::null());
+        };
+        let generation = generation as u64;
+        let out = recalc(
+            &text,
+            &converters_text,
+            high_precision == JNI_TRUE,
+            decimal_comma == JNI_TRUE,
+            rates(),
+            move || NEWEST.load(Ordering::Relaxed) != generation,
+        )
+        .and_then(|json| env.new_string(json).ok())
+        .unwrap_or_default();
+        Ok(out)
+    })
+    .resolve::<LogErrorAndDefault>()
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_highlight<'l>(
-    mut env: JNIEnv<'l>,
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_highlight<'l>(
+    mut env: EnvUnowned<'l>,
     _class: JClass<'l>,
     text: JString<'l>,
-) -> jintArray {
-    let Some(text) = read(&mut env, &text) else {
-        return std::ptr::null_mut();
-    };
-    let spans = highlight(&text);
-    let Ok(array) = env.new_int_array(spans.len() as i32) else {
-        return std::ptr::null_mut();
-    };
-    match env.set_int_array_region(&array, 0, &spans) {
-        Ok(()) => array.into_raw(),
-        Err(_) => std::ptr::null_mut(),
-    }
+) -> JIntArray<'l> {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let Some(text) = read(env, &text) else {
+            return Ok(JIntArray::null());
+        };
+        let spans = highlight(&text);
+        let Ok(array) = env.new_int_array(spans.len()) else {
+            return Ok(JIntArray::null());
+        };
+        match array.set_region(env, 0, &spans) {
+            Ok(()) => Ok(array),
+            Err(_) => Ok(JIntArray::null()),
+        }
+    })
+    .resolve::<LogErrorAndDefault>()
 }
 
 /// Blocks for the network (5 seconds at most), so Kotlin calls it off the
 /// main thread.
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_refreshRates(
-    _env: JNIEnv,
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_refreshRates(
+    _env: EnvUnowned,
     _class: JClass,
 ) {
     rates().refresh_if_stale_blocking_with_backoff();
@@ -218,8 +229,8 @@ pub extern "system" fn Java_io_github_thuocke_soos_Engine_refreshRates(
 
 /// How old the cached rates are in seconds, or -1 if there are none.
 #[no_mangle]
-pub extern "system" fn Java_io_github_thuocke_soos_Engine_ratesAgeSeconds(
-    _env: JNIEnv,
+pub extern "system" fn Java_io_github_quan_1ah_soos_Engine_ratesAgeSeconds(
+    _env: EnvUnowned,
     _class: JClass,
 ) -> jlong {
     rates()

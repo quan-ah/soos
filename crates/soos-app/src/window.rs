@@ -43,7 +43,7 @@ pub(crate) fn soos_modal<R>(
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::ModalResponse<R> {
     let width = width.min(modal_room(ui.ctx()).x).max(0.0);
-    egui::Modal::new(egui::Id::new(id))
+    egui::Modal::new(egui::Id::unique(id))
         .frame(
             egui::Frame::popup(&ui.style().clone())
                 .fill(palette.background)

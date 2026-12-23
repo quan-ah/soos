@@ -12,11 +12,12 @@ description = "Line-by-line natural-language calculator engine (no UI)"
 
 [dependencies]
 # Pinned exactly: `format::ERROR_RULES` matches fend's error wording, and
-# `engine` and `preprocess` rely on 1.5.8's behaviour. Re-check both when
+# `engine` and `preprocess` rely on 1.5.9's behaviour. Re-check both when
 # upgrading.
-fend-core = "=1.5.8"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-chrono-tz = "0.10"
+fend-core = "=1.5.9"
+# Bundled IANA tzdb keeps time-zone lookups offline and consistent across
+# desktop, minimal Linux, and Android.
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 serde = { version = "1", features = ["derive"] }
 regex = "1"
 serde_json = "1"

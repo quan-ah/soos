@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{LazyLock, Mutex};
 
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -149,9 +149,9 @@ pub const MAX_CONVERTERS: usize = 64;
 /// to loosen once a line fend can't interrupt can be given up on.
 const MAX_BASE_POWER: u64 = 6;
 
-/// `name = ...` at the start of a line (but not `==`).
+/// `name = ...` at the start of a line (but not `==` or `=>`).
 static ASSIGNMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?:[^=]|$)").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?:[^=>]|$)").unwrap());
 
 /// Words Soos itself gives a meaning to, taken from the same regexes that
 /// act on them, so neither a converter nor a variable can take one.
@@ -180,9 +180,9 @@ fn reserved_assignment(expr: &str) -> Option<&str> {
 /// `EUR`, a converter) or a constant (`e`, `k`): `m = 5` would make every
 /// `1 m` below it 5, with no error anywhere. A single letter fend only finds
 /// by its other case is free: `a` finds ampere's `A`, which stays `A`.
-fn takes_over_a_unit(ctx: &mut fend_core::Context, name: &str) -> bool {
+fn takes_over_a_unit(ctx: &fend_core::Context, name: &str) -> bool {
     let own = format!("1 {name}");
-    match engine::eval_line(ctx, &own) {
+    match engine::eval_line(&mut ctx.clone(), &own) {
         Err(_) => false,
         Ok(found) => {
             let by_other_case = name.chars().count() == 1
@@ -394,7 +394,7 @@ pub(crate) fn define_converters(
         };
         if let Ok((_, power)) = converter.result {
             defined += 1;
-            for name in std::iter::once(&conv.unit).chain(&conv.aliases) {
+            for (name, _) in &converter.units {
                 engine::add_converter_power(name, power);
             }
         }
@@ -496,7 +496,15 @@ impl LineKeys {
         (self.ans, key).hash(&mut hasher);
         self.ans = hasher.finish();
         if let Some((name, calls, function)) = self.definition(expr).filter(|_| !refused) {
-            let nesting = engine::expr_nesting_depth(expr).unwrap_or(usize::MAX) as u64;
+            let mut nesting = engine::expr_nesting_depth(expr).unwrap_or(usize::MAX) as u64;
+            if function && engine::function_arguments(expr).is_empty() {
+                let rhs = expr.split_once('=').map_or("", |(_, rhs)| rhs);
+                for word in words(rhs).filter(|w| !w.is_empty()) {
+                    if let Some(known) = self.assigned.get(word).filter(|a| a.function) {
+                        nesting = nesting.max(known.nesting);
+                    }
+                }
+            }
             let name = name.to_string();
             let assigned = Assigned {
                 key,
@@ -515,9 +523,12 @@ impl LineKeys {
     /// is refused where it's defined; the second where it's called.
     fn refused(&self, expr: &str) -> Option<LineError> {
         if let Some((name, calls, true)) = self.definition(expr) {
-            return self
-                .reaches(&calls, name)
-                .then(|| LineError::own(engine::CALLS_ITSELF, "calls itself"));
+            if self.reaches(&calls, name) {
+                return Some(LineError::own(engine::CALLS_ITSELF, "calls itself"));
+            }
+            if !engine::function_arguments(expr).is_empty() {
+                return None;
+            }
         }
         let calls_a_function =
             words(expr).any(|word| self.assigned.get(word).is_some_and(|a| a.function));
@@ -601,37 +612,84 @@ impl LineKeys {
     }
 
     /// The name a line assigns, the names it calls, and whether it defines a
-    /// function: a lambda, or another name for one (`h = g`). Only a function
-    /// keeps its calls; its own arguments aren't the variables of that name.
+    /// function: a lambda, an alias (`h = g`), or a non-lambda binding that
+    /// uses `;` or applies a known function (`g = (1; f)`, `g = make(1)`).
+    /// Only a function keeps its calls; its own arguments aren't the variables
+    /// of that name.
     fn definition<'e>(&self, expr: &'e str) -> Option<(&'e str, Vec<String>, bool)> {
         let name = assigned_name(expr)?;
         let arguments = engine::function_arguments(expr);
         let rhs = expr.split_once('=').map_or("", |(_, rhs)| rhs);
-        let mut rhs_words = words(rhs).filter(|w| !w.is_empty());
-        // fend copies the function: `h = g` calls what `g`'s body calls.
-        let alias = match (rhs_words.next(), rhs_words.next()) {
-            (Some(only), None) => self.assigned.get(only).filter(|a| a.function),
-            _ => None,
-        };
-        if let Some(aliased) = alias {
-            return Some((name, aliased.calls.clone(), true));
-        }
-        let function = !arguments.is_empty();
-        let calls = if function {
-            words(rhs)
+        if !arguments.is_empty() {
+            let calls = words(rhs)
                 .filter(|w| !w.is_empty() && !arguments.contains(w))
                 .map(str::to_string)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Some((name, calls, function))
+                .collect();
+            return Some((name, calls, true));
+        }
+        let spans = word_spans(rhs);
+        let binds_function = spans.len() == 1
+            || rhs.contains(';')
+            || spans.iter().any(|&(w, end)| {
+                self.assigned.get(w).is_some_and(|a| a.function) && is_applied(rhs, end)
+            });
+        if binds_function {
+            let known: Vec<&Assigned> = spans
+                .iter()
+                .filter_map(|&(w, _)| self.assigned.get(w).filter(|a| a.function))
+                .collect();
+            if !known.is_empty() {
+                let calls = if known.len() == 1 {
+                    known[0].calls.clone()
+                } else {
+                    let mut seen = HashSet::new();
+                    known
+                        .iter()
+                        .flat_map(|a| a.calls.iter())
+                        .filter(|c| seen.insert(c.as_str()))
+                        .cloned()
+                        .collect()
+                };
+                return Some((name, calls, true));
+            }
+        }
+        Some((name, Vec::new(), false))
     }
 }
 
 /// The words of `text`, for [`LineKeys`].
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
+}
+
+/// Non-empty words of `text` with their end byte offsets.
+fn word_spans(text: &str) -> Vec<(&str, usize)> {
+    let mut start = None;
+    let mut spans = Vec::new();
+    for (i, c) in text.char_indices() {
+        let is_word = c.is_alphanumeric() || c == '_';
+        match (start, is_word) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                spans.push((&text[s..i], i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        spans.push((&text[s..], text.len()));
+    }
+    spans
+}
+
+/// Whether the word ending at `end` in `rhs` is applied to an argument
+/// (`f(1)`, `f 1`, `(f)(1)`), rather than used with an infix operator.
+fn is_applied(rhs: &str, end: usize) -> bool {
+    let rest = rhs[end..].trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+    rest.starts_with(|c: char| {
+        c == '(' || c.is_alphanumeric() || matches!(c, '_' | '\\' | '\u{3bb}' | '\'' | '"')
+    })
 }
 
 /// `prev`: the last successful line's value. `pub(crate)`, like [`SUM`] and
@@ -723,7 +781,9 @@ fn substitute_tokens(expr: &str, running: &RunningValues, promote_to: Option<&st
             .prev
             .as_ref()
             .map_or_else(|| "prev".to_string(), |reference| format!("({reference})"));
-        out = PREV.replace_all(&out, replacement.as_str()).into_owned();
+        out = PREV
+            .replace_all(&out, regex::NoExpand(&replacement))
+            .into_owned();
     }
     if SUM.is_match(&out) || AVG.is_match(&out) {
         let values: Vec<String> = running
@@ -738,11 +798,11 @@ fn substitute_tokens(expr: &str, running: &RunningValues, promote_to: Option<&st
         // the block's last term.
         let sum = format!("({})", balanced_sum(&values));
         if SUM.is_match(&out) {
-            out = SUM.replace_all(&out, sum.as_str()).into_owned();
+            out = SUM.replace_all(&out, regex::NoExpand(&sum)).into_owned();
         }
         if AVG.is_match(&out) {
             let avg = format!("({sum} / {})", running.block.len().max(1));
-            out = AVG.replace_all(&out, avg.as_str()).into_owned();
+            out = AVG.replace_all(&out, regex::NoExpand(&avg)).into_owned();
         }
     }
     out
@@ -754,7 +814,7 @@ fn eval_expr(
     expr: &str,
     aggregate: bool,
     running: &RunningValues,
-    now: DateTime<Local>,
+    now: &ZonedDateTime,
 ) -> Result<engine::Evaluated, LineError> {
     if let Some(name) = reserved_assignment(expr) {
         return Err(LineError::own(
@@ -868,7 +928,7 @@ fn is_a_note(expr: &str, error: &LineError) -> bool {
 pub(crate) fn recalc(
     ctx: &mut fend_core::Context,
     source: &str,
-    now: DateTime<Local>,
+    now: &ZonedDateTime,
     seed: u64,
 ) -> Vec<LineResult> {
     let mut results = Vec::new();
@@ -995,7 +1055,7 @@ mod tests {
 
     fn recalc_str(source: &str) -> Vec<LineResult> {
         let mut ctx = fend_core::Context::new();
-        recalc(&mut ctx, source, Local::now(), 0)
+        recalc(&mut ctx, source, &ZonedDateTime::now(), 0)
     }
 
     fn value(s: &str) -> LineResult {
@@ -1128,6 +1188,84 @@ mod tests {
         );
         let results = recalc_str("inc = \\x. x + 1\nalso = inc\ninc = \\x. also(x) * 10\ninc(1)");
         assert_eq!(results[3], value("20"));
+        // Indirect recursion through a sequence or a curried function.
+        let results = recalc_str("f = \\x. wrap(x)\nwrap = (1; f)\nf(1)");
+        assert!(
+            error_containing(&results[1], "can't call itself"),
+            "{results:?}"
+        );
+        let results = recalc_str("make = \\a. \\x. wrap(x)\nwrap = make(1)\nwrap(1)");
+        assert!(
+            error_containing(&results[1], "can't call itself"),
+            "{results:?}"
+        );
+        // Non-recursive sequence and curried bindings still work.
+        let results = recalc_str("f = \\x. x + 1\nwrap = (1; f)\nwrap(1)");
+        assert_eq!(results[2], value("2"));
+        let results = recalc_str("make = \\a. \\x. x + a\nwrap = make(1)\nwrap(2)");
+        assert_eq!(results[2], value("3"));
+        // Deep call chains through a sequence or curried binding are refused.
+        crate::on_big_stack(|| {
+            let deep = format!("deepf = \\x. {}x{} + 1", "(".repeat(55), ")".repeat(55));
+            let nested = format!("{}1{}", "wrap(".repeat(20), ")".repeat(20));
+            for binding in [
+                "wrap = (1; deepf)",
+                "make = \\a. \\x. deepf(x)\nwrap = make(1)",
+            ] {
+                let results = recalc_str(&format!("{deep}\n{binding}\n{nested}"));
+                let last = results.last();
+                assert!(
+                    matches!(last, Some(LineResult::Error(e)) if e.short() == "too nested"),
+                    "{binding}: {results:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn unit_collision_check_does_not_clobber_ans() {
+        let results = recalc_str("100\na = ans + 1");
+        assert_eq!(results[1], value("101"));
+        let results = recalc_str("100\nm = 5\nans + 1");
+        assert!(error_containing(&results[1], "is already a unit"));
+        assert_eq!(results[2], value("101"));
+    }
+
+    #[test]
+    fn arrow_lambdas_are_not_treated_as_assignments() {
+        for expr in ["m => m + 1", "x => x + 1"] {
+            let results = recalc_str(expr);
+            assert!(
+                error_containing(&results[0], "a function, not a number"),
+                "{expr}: {results:?}"
+            );
+        }
+        let results = recalc_str("sum => sum + 1");
+        assert!(
+            !error_containing(&results[0], "built-in word"),
+            "{results:?}"
+        );
+        assert_eq!(recalc_str("f = m => m + 1\nf(2)")[1], value("3"));
+    }
+
+    #[test]
+    fn substitute_tokens_does_not_expand_dollar_captures() {
+        let mut running = RunningValues {
+            prev: Some("a$0".to_string()),
+            ..RunningValues::default()
+        };
+        assert_eq!(substitute_tokens("prev", &running, None), "(a$0)");
+        running.block.push(Held {
+            reference: "a$0".to_string(),
+            from: 0,
+            unit: String::new(),
+            percent: false,
+        });
+        assert_eq!(substitute_tokens("sum", &running, None), "((a$0))");
+        assert_eq!(substitute_tokens("avg", &running, None), "(((a$0)) / 1)");
+        // End-to-end: `'a$0'` followed by `prev` must not expand `$0` to `prev`.
+        let results = recalc_str("'a$0'\nprev");
+        assert!(!error_containing(&results[1], "prev"), "{results:?}");
     }
 
     /// `prev` is a built-in word, so with no result above it says so,
@@ -1245,7 +1383,7 @@ mod tests {
         let recalc_str = |source: &str| {
             let mut ctx = fend_core::Context::new();
             engine::register_root(&mut ctx);
-            recalc(&mut ctx, source, Local::now(), 0)
+            recalc(&mut ctx, source, &ZonedDateTime::now(), 0)
         };
         for source in ["ans", "root", "5\nroot", "Q1:500"] {
             let last = recalc_str(source).pop().unwrap();
@@ -1295,7 +1433,7 @@ mod tests {
         assert_eq!(recalc_str("a = 1\na = a + 1")[1], value("2"));
         let (mut ctx, _) = define_all(&[converter("lap", &[], "m", "400")]);
         assert!(error_containing(
-            &recalc(&mut ctx, "lap = 5", Local::now(), 0)[0],
+            &recalc(&mut ctx, "lap = 5", &ZonedDateTime::now(), 0)[0],
             "is already a unit or constant"
         ));
     }
@@ -1443,6 +1581,18 @@ mod tests {
         let (mut ctx, results) = define_all(&[converter("teu", &["m"], "cbm", "33.2")]);
         assert!(results[0].as_ref().unwrap().contains("skipped: m"));
         assert_eq!(display(&mut ctx, "1 teu in cbm"), "33.2 m^3");
+    }
+
+    /// A skipped alias (`m`) must not inherit the converter's base power.
+    #[test]
+    fn skipped_converter_alias_does_not_poison_builtin_unit_power() {
+        let (mut ctx, results) = define_all(&[converter("big", &["m"], "cm^6", "1")]);
+        assert!(results[0].as_ref().unwrap().contains("skipped: m"));
+        assert!(engine::eval_line(&mut ctx, "m^2000 kg").is_ok());
+        assert!(matches!(
+            engine::eval_line(&mut ctx, "big^2000 kg"),
+            Err(e) if e.short() == "too large"
+        ));
     }
 
     #[test]

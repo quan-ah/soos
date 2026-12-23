@@ -163,7 +163,7 @@ pub(crate) fn tab_label(
         .interact(close_rect, response.id.with("close"), egui::Sense::click())
         .on_hover_text(format!("Close tab ({close_shortcut})"))
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Close tab"));
+    close.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close tab"));
     let hovered = response.contains_pointer();
     let hover_t = ui.ctx().animate_bool(response.id, hovered && !active);
 
@@ -219,9 +219,7 @@ pub(crate) fn tab_label(
     } else {
         response
     };
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, title)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, title));
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     TabClicks {
         select: response.clicked() && !close.clicked(),
@@ -232,7 +230,7 @@ pub(crate) fn tab_label(
 
 /// `+` as a bare glyph in a tab-high square, with a hover fill like a tab's.
 fn plus_button(ui: &mut egui::Ui, rect: egui::Rect, palette: Palette) -> egui::Response {
-    let response = ui.interact(rect, ui.id().with("new-tab"), egui::Sense::click());
+    let response = ui.interact(rect, ui.scope_id().with("new-tab"), egui::Sense::click());
     let hover_t = ui.ctx().animate_bool(response.id, response.hovered());
     if hover_t > 0.0 {
         let fill = tab_bar_fill(palette).lerp_to_gamma(palette.background, HOVER_FILL * hover_t);
@@ -246,7 +244,7 @@ fn plus_button(ui: &mut egui::Ui, rect: egui::Rect, palette: Palette) -> egui::R
         .lerp_to_gamma(palette.plain, hover_t * HOVER_BRIGHTEN);
     ui.painter()
         .galley_with_override_text_color(pos, galley, color);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New tab"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New tab"));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -385,7 +383,7 @@ impl SoosApp {
                 for (i, tab) in self.tabs.iter().enumerate() {
                     let clicks = tab_label(
                         ui,
-                        egui::Id::new(("tab", tab.id)),
+                        egui::Id::unique(("tab", tab.id)),
                         tab_rect(i),
                         palette,
                         i == self.active,

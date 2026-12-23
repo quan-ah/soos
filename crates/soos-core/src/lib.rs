@@ -32,7 +32,7 @@
 
 use std::time::SystemTime;
 
-use chrono::{DateTime, Local};
+use jiff::{tz::TimeZone, Timestamp, ZonedDateTime};
 
 pub mod currency;
 mod document;
@@ -135,7 +135,10 @@ fn recalc_on_big_stack(
     now: SystemTime,
     cancel: Option<engine::Cancel>,
 ) -> Option<Recalculated> {
-    let now = DateTime::<Local>::from(now);
+    let now = ZonedDateTime::new(
+        Timestamp::try_from(now).unwrap_or_else(|_| Timestamp::now()),
+        TimeZone::system(),
+    );
     let (source, converters, rates) = (source.to_owned(), converters.to_vec(), rates.clone());
     let wanted = cancel.clone();
     let cancelled = move || wanted.as_ref().is_some_and(|cancelled| cancelled());
@@ -147,7 +150,7 @@ fn recalc_on_big_stack(
         // Last, so `ans` on the first line is `root`, not a converter's check.
         engine::register_root(&mut ctx);
         let seed = document::converters_key(&converters);
-        let line_results = document::recalc(&mut ctx, &source, now, seed);
+        let line_results = document::recalc(&mut ctx, &source, &now, seed);
         (!engine::cancelled()).then_some((converter_results, line_results))
     })
 }

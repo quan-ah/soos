@@ -334,19 +334,28 @@ impl SoosApp {
         &self.tabs[self.active].text
     }
 
+    fn active_tab_paused(&self) -> bool {
+        let tab = &self.tabs[self.active];
+        self.paused
+            .as_ref()
+            .is_some_and(|(id, text)| tab.id == *id && tab.text == *text)
+    }
+
     /// Ask for a recalculation if the text (or tab) or the converters
     /// changed, and take its result if it's ready within `wait`. Called
     /// every frame.
     fn recalc(&mut self, wait: std::time::Duration) {
-        if let Some((id, text)) = &self.paused {
-            let tab = &self.tabs[self.active];
-            if tab.id == *id && tab.text == *text {
-                self.results.clear();
-                return;
-            }
-            if tab.id == *id {
-                self.paused = None;
-            }
+        if self.active_tab_paused() {
+            self.results.clear();
+            self.last_text.clear();
+            return;
+        }
+        if self
+            .paused
+            .as_ref()
+            .is_some_and(|(id, _)| self.tabs[self.active].id == *id)
+        {
+            self.paused = None;
         }
         let text_changed = self.active_text() != self.last_text;
         if text_changed || self.converters != self.last_converters {
@@ -382,6 +391,9 @@ impl SoosApp {
     }
 
     fn force_recalc(&mut self) {
+        if self.active_tab_paused() {
+            return;
+        }
         let text = in_decimal_mark(self.active_text(), self.decimal_comma);
         self.requested += 1;
         self.requested_at = Some(Instant::now());
@@ -550,8 +562,12 @@ impl eframe::App for SoosApp {
                 example_preview(ui, palette, self.decimal_comma);
                 // The preview itself takes no clicks, so without this a
                 // click on it wouldn't close it.
-                ui.interact(ui.min_rect(), ui.id().with("dismiss"), egui::Sense::click())
-                    .clicked()
+                ui.interact(
+                    ui.min_rect(),
+                    ui.scope_id().with("dismiss"),
+                    egui::Sense::click(),
+                )
+                .clicked()
             });
             if modal.should_close() || modal.inner {
                 self.show_example = false;
@@ -717,6 +733,37 @@ mod tests {
         app.recalc(std::time::Duration::from_secs(5));
         assert!(app.paused.is_none());
         assert_eq!(app.results, [LineResult::Value("3".to_string())]);
+    }
+
+    #[test]
+    fn force_recalc_skips_a_paused_tab() {
+        let mut app = app(false, "");
+        app.tabs[app.active].text = "1 + 1".to_string();
+        app.paused = Some((app.tabs[app.active].id, "1 + 1".to_string()));
+        app.force_recalc();
+        assert_eq!(app.requested, 0, "nothing sent to the engine");
+    }
+
+    #[test]
+    fn switching_through_a_paused_tab_recalculates_the_valid_tab_on_return() {
+        let mut app = app(false, "");
+        app.tabs[0].text = "1 + 1".to_string();
+        app.paused = Some((app.tabs[0].id, "1 + 1".to_string()));
+        app.new_tab();
+        app.tabs[1].text = "2 + 2".to_string();
+        app.recalc(std::time::Duration::from_secs(5));
+        assert_eq!(app.results, [LineResult::Value("4".to_string())]);
+
+        let requested = app.requested;
+        app.active = 0;
+        app.recalc(std::time::Duration::ZERO);
+        assert_eq!(app.requested, requested);
+        assert!(app.results.is_empty());
+
+        app.active = 1;
+        app.recalc(std::time::Duration::from_secs(5));
+        assert_eq!(app.results, [LineResult::Value("4".to_string())]);
+        assert!(app.paused.is_some());
     }
 
     fn app(decimal_comma: bool, converters: &str) -> SoosApp {

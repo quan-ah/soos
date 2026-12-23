@@ -64,7 +64,10 @@ pub fn save_converters(path: &Path, converters: &[RawConverter]) -> io::Result<(
 /// symlink planted at the temp path, and the rename replaces a symlink at
 /// `path` rather than writing through it.
 pub(crate) fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let parent = path.parent().unwrap_or(Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let file_name = path
         .file_name()
@@ -132,5 +135,19 @@ mod tests {
         let leftovers = fs::read_dir(&dir).unwrap().count();
         assert_eq!(leftovers, 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_handles_bare_relative_filename() {
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let path = PathBuf::from(format!("soos-bare-relative-{}.tmp", std::process::id()));
+        let _guard = RemoveOnDrop(path.clone());
+        write_atomically(&path, b"ok").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "ok");
     }
 }

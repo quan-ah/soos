@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using Wox.Plugin;
@@ -24,11 +27,8 @@ namespace Community.PowerToys.Run.Plugin.Soos
         // soos-cli gives up on the network after 5 seconds.
         private static readonly TimeSpan CliTimeout = TimeSpan.FromSeconds(8);
 
-        private PluginInitContext? _context;
-
         public void Init(PluginInitContext context)
         {
-            _context = context;
         }
 
         public List<Result> Query(Query query)
@@ -40,27 +40,40 @@ namespace Community.PowerToys.Run.Plugin.Soos
             }
 
             // One soos-cli.exe per keystroke.
-            var exe = Environment.GetEnvironmentVariable("SOOS_EXE") ?? "soos-cli";
+            var envExe = Environment.GetEnvironmentVariable("SOOS_EXE");
+            var exe = string.IsNullOrWhiteSpace(envExe) ? "soos-cli" : envExe;
             var psi = new ProcessStartInfo
             {
                 FileName = exe,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
-                // soos-cli writes UTF-8 when piped; the default would decode
-                // it with the console code page and mangle symbols like €.
-                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                // soos-cli reads and writes UTF-8 when piped; the default would
+                // use the console code page and mangle symbols like €, and
+                // Encoding.UTF8 would prepend a BOM on stdin.
+                StandardInputEncoding = new UTF8Encoding(false),
+                StandardOutputEncoding = Encoding.UTF8,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
+            // Pass the query on stdin so inputs like `-` or `--foo` are never
+            // taken as options or treated as a stdin flag.
             psi.ArgumentList.Add("--json");
-            // So a query starting with `--` is an expression, not an option.
-            psi.ArgumentList.Add("--");
-            psi.ArgumentList.Add(search);
+            psi.ArgumentList.Add("-");
 
             string stdout;
             try
             {
                 using var process = Process.Start(psi)!;
                 var read = process.StandardOutput.ReadToEndAsync();
+                try
+                {
+                    process.StandardInput.Write(search);
+                    process.StandardInput.Close();
+                }
+                catch (IOException)
+                {
+                    // The child exited before reading stdin.
+                }
                 if (!read.Wait(CliTimeout))
                 {
                     try
@@ -120,11 +133,19 @@ namespace Community.PowerToys.Run.Plugin.Soos
                     IcoPath = "Images\\soos.dark.png",
                     Action = _ =>
                     {
-                        if (ok)
+                        if (!ok)
+                        {
+                            return false;
+                        }
+                        try
                         {
                             Clipboard.SetText(copy);
+                            return true;
                         }
-                        return ok;
+                        catch (ExternalException)
+                        {
+                            return false;
+                        }
                     },
                 },
             };

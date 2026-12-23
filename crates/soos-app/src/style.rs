@@ -168,7 +168,7 @@ pub(crate) fn status_symbol(
     let hover_t = ui.ctx().animate_bool(response.id, response.hovered());
     let color = color.lerp_to_gamma(palette.plain, hover_t * HOVER_BRIGHTEN);
     paint_centred(ui, text, rect, galley, color);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

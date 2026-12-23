@@ -134,7 +134,7 @@ impl SoosApp {
     /// The active tab's text and its results. Clicking a result copies it.
     pub(crate) fn document(&mut self, ui: &mut egui::Ui, palette: Palette) {
         let stale = self.results_stale(ui.ctx());
-        let tab_id = egui::Id::new(("doc", self.tabs[self.active].id));
+        let tab_id = egui::Id::unique(("doc", self.tabs[self.active].id));
         self.keep_focus(ui.ctx(), tab_id);
 
         // The scroll area spans the window between the tab strip and the

@@ -1,4 +1,4 @@
-package io.github.thuocke.soos
+package io.github.quan_ah.soos
 
 import java.io.File
 import java.nio.file.Files
@@ -94,5 +94,67 @@ class ModelTest {
         assertNull(calculated.lines[0])
         assertEquals(Cell("10", "10", null, true), calculated.lines[1])
         assertEquals("unknown identifier 'x'", calculated.lines[2]!!.error)
+    }
+
+    @Test
+    fun addTabStopsAtMaxTabs() {
+        var nextId = 1
+        var list = TabList(listOf(0), active = 0)
+        repeat(MAX_TABS - 1) {
+            list = list.add { nextId++ }!!
+            assertEquals(list.tabs.lastIndex, list.active)
+        }
+        assertEquals(MAX_TABS, list.tabs.size)
+        val createdBefore = nextId
+        assertNull(list.add { nextId++ })
+        assertEquals(createdBefore, nextId)
+    }
+
+    @Test
+    fun closeTabSelectsRightNeighborAndLeavesEmptyLastTab() {
+        // Closing the active middle tab selects its right neighbor.
+        val middle = TabList(listOf("a", "b", "c"), active = 1).close(1) { "empty" }
+        assertEquals(TabList(listOf("a", "c"), active = 1), middle)
+
+        // Closing the active last tab selects the new last tab.
+        val last = TabList(listOf("a", "b"), active = 1).close(1) { "empty" }
+        assertEquals(TabList(listOf("a"), active = 0), last)
+
+        // Closing a tab before the active one keeps the same tab selected.
+        val before = TabList(listOf("a", "b", "c"), active = 2).close(0) { "empty" }
+        assertEquals(TabList(listOf("b", "c"), active = 1), before)
+
+        // Closing the only tab replaces it with a fresh empty tab.
+        val sole = TabList(listOf("a"), active = 0).close(0) { "empty" }
+        assertEquals(TabList(listOf("empty"), active = 0), sole)
+    }
+
+    @Test
+    fun undoCloseRestoresAtOriginalIndexAndRespectsMaxTabs() {
+        val restored = TabList(listOf("a", "c"), active = 1).undoClose("b", 1)
+        assertEquals(TabList(listOf("a", "b", "c"), active = 1), restored)
+
+        val clamped = TabList(listOf("a"), active = 0).undoClose("z", 5)
+        assertEquals(TabList(listOf("a", "z"), active = 1), clamped)
+
+        val full = TabList(List(MAX_TABS) { "t$it" }, active = 0)
+        assertNull(full.undoClose("closed", 1))
+    }
+
+    @Test
+    fun pausedCrashGuardMatchesExactTabAndClearsOnEdit() {
+        val guard = 4L to "bad"
+
+        // Exact (id, text) pauses recalculation and keeps the guard.
+        assertEquals(PauseCheck(shouldPause = true, nextPaused = guard), checkPaused(guard, 4L, "bad"))
+
+        // Switching to another tab still runs it, even with identical text, and keeps the guard.
+        assertEquals(PauseCheck(shouldPause = false, nextPaused = guard), checkPaused(guard, 5L, "bad"))
+
+        // Editing the paused tab clears the guard and resumes recalculation.
+        assertEquals(PauseCheck(shouldPause = false, nextPaused = null), checkPaused(guard, 4L, "fixed"))
+
+        // No guard set runs normally.
+        assertEquals(PauseCheck(shouldPause = false, nextPaused = null), checkPaused(null, 4L, "bad"))
     }
 }

@@ -1,4 +1,4 @@
-package io.github.thuocke.soos
+package io.github.quan_ah.soos
 
 import android.app.Application
 import android.content.ClipData
@@ -164,12 +164,11 @@ class AppState(app: Application) : AndroidViewModel(app) {
 
     private fun recalculate() {
         val tab = activeTab
-        paused?.let { (id, text) ->
-            if (tab.id == id && tab.text == text) {
-                calculated = null
-                return
-            }
-            if (tab.id == id) paused = null
+        val check = checkPaused(paused, tab.id, tab.text)
+        paused = check.nextPaused
+        if (check.shouldPause) {
+            calculated = null
+            return
         }
         generation += 1
         requested = generation
@@ -205,17 +204,17 @@ class AppState(app: Application) : AndroidViewModel(app) {
     }
 
     fun addTab() {
-        if (tabs.size >= MAX_TABS) return
-        tabs = tabs + Tab(nextTabId++, "")
-        active = tabs.lastIndex
+        val next = TabList(tabs, active).add { Tab(nextTabId++, "") } ?: return
+        tabs = next.tabs
+        active = next.active
         tabsChanged()
     }
 
     fun closeTab(index: Int) {
         val closed = tabs[index]
-        tabs = tabs.toMutableList().also { it.removeAt(index) }
-        if (tabs.isEmpty()) tabs = listOf(Tab(nextTabId++, ""))
-        active = if (index < active) active - 1 else active.coerceAtMost(tabs.lastIndex)
+        val next = TabList(tabs, active).close(index) { Tab(nextTabId++, "") }
+        tabs = next.tabs
+        active = next.active
         val id = ++nextMessage
         closedTab = ClosedTab(id, index, closed)
         viewModelScope.launch {
@@ -227,10 +226,10 @@ class AppState(app: Application) : AndroidViewModel(app) {
 
     fun undoClose() {
         val closed = closedTab ?: return
+        val next = TabList(tabs, active).undoClose(closed.tab, closed.index) ?: return
         closedTab = null
-        val at = closed.index.coerceAtMost(tabs.size)
-        tabs = tabs.toMutableList().also { it.add(at, closed.tab) }
-        active = at
+        tabs = next.tabs
+        active = next.active
         tabsChanged()
     }
 
@@ -298,22 +297,22 @@ class AppState(app: Application) : AndroidViewModel(app) {
         saveJob = viewModelScope.launch {
             delay(SAVE_AFTER_MS)
             val json = snapshot()
-            withContext(Dispatchers.IO) { write(json) }
+            val error = withContext(Dispatchers.IO) { write(json) }
+            if (error != null) show(error, error = true, forMillis = 5000)
         }
     }
 
     /** For when the app leaves the screen, which may be the last the process hears of it. */
     fun saveNow() {
         saveJob?.cancel()
-        write(snapshot())
+        write(snapshot())?.let { show(it, error = true, forMillis = 5000) }
     }
 
-    private fun write(json: String) {
-        try {
-            synchronized(writeLock) { writeAtomically(stateFile, json) }
-        } catch (e: IOException) {
-            show("Couldn't save your tabs: ${e.message}", error = true, forMillis = 5000)
-        }
+    private fun write(json: String): String? = try {
+        synchronized(writeLock) { writeAtomically(stateFile, json) }
+        null
+    } catch (e: IOException) {
+        "Couldn't save your tabs: ${e.message}"
     }
 
     private companion object {

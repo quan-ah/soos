@@ -9,9 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::document::{AVG, PREV, SUM};
-use crate::preprocess::{
-    after_label, is_label, INLINE_QUOTED_NOTE, INTO_WORD, OPERATOR_WORD, TRAILING_LINE_COMMENT,
-};
+use crate::preprocess::{after_label, is_label, COMMENT_OR_NOTE, INTO_WORD, OPERATOR_WORD};
 
 /// What a highlighted span is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,13 +64,8 @@ pub fn tokens(line: &str) -> Vec<(Range<usize>, TokenKind)> {
 
     let mut spans: Vec<(Range<usize>, TokenKind)> = Vec::new();
 
-    for m in TRAILING_LINE_COMMENT.find_iter(line) {
+    for m in COMMENT_OR_NOTE.find_iter(line) {
         spans.push((m.range(), TokenKind::Comment));
-    }
-    for m in INLINE_QUOTED_NOTE.find_iter(line) {
-        if !overlaps_any_of(&spans, &m.range()) {
-            spans.push((m.range(), TokenKind::Comment));
-        }
     }
     // `after_label` is anchored on a line with its indentation removed;
     // the span starts at 0 so the indentation is coloured with the label.
@@ -144,6 +137,28 @@ mod tests {
     fn trailing_comment_and_quote_claim_their_range_first() {
         let spans = tokens("1 + 1 // 5% note");
         assert_eq!(spans, vec![(6..16, TokenKind::Comment)]);
+    }
+
+    #[test]
+    fn slashes_inside_quoted_notes_do_not_start_a_comment() {
+        let line = r#"100 "https://example.com" + 50"#;
+        let spans = tokens(line);
+        assert_eq!(spans, vec![(4..25, TokenKind::Comment)]);
+        assert_eq!(&line[spans[0].0.clone()], r#""https://example.com""#);
+
+        let line = r#"100 "a // b" + 50"#;
+        let spans = tokens(line);
+        assert_eq!(spans, vec![(4..12, TokenKind::Comment)]);
+        assert_eq!(&line[spans[0].0.clone()], r#""a // b""#);
+
+        let line = r#"100 "a // b" + 50 // end"#;
+        let spans = tokens(line);
+        assert_eq!(
+            spans,
+            vec![(4..12, TokenKind::Comment), (18..24, TokenKind::Comment)]
+        );
+        assert_eq!(&line[spans[0].0.clone()], r#""a // b""#);
+        assert_eq!(&line[spans[1].0.clone()], "// end");
     }
 
     #[test]

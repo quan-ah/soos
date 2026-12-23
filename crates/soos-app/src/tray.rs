@@ -153,9 +153,9 @@ impl SoosApp {
         #[cfg(target_os = "macos")]
         TRAY_AND_MENU.set(self.tray.clone().map(|tray| (tray, menu)));
 
-        let tx = self.tx.clone();
+        let tx = std::sync::Mutex::new(self.tx.clone());
         let repaint_ctx = ctx.clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             let msg = if event.id == show_id {
                 Some(AppEvent::Show)
             } else if event.id == quit_id {
@@ -164,10 +164,12 @@ impl SoosApp {
                 None
             };
             if let Some(msg) = msg {
-                let _ = tx.send(msg);
+                if let Ok(tx) = tx.lock() {
+                    let _ = tx.send(msg);
+                }
                 repaint_ctx.request_repaint();
             }
-        }));
+        })));
 
         let tx = self.tx.clone();
         let repaint_ctx = ctx.clone();

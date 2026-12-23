@@ -159,6 +159,22 @@ fn run(input: &str, format: Format, high_precision: bool) -> Output {
     render(format, shown)
 }
 
+/// Cap for `soos-cli -`, so an accidental pipe can't fill memory.
+const MAX_STDIN_BYTES: usize = 1024 * 1024;
+
+/// Reads UTF-8 from `reader`, refusing more than `limit` bytes.
+fn read_bounded(reader: impl Read, limit: usize) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    reader
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("can't read stdin: {e}"))?;
+    if bytes.len() > limit {
+        return Err(format!("stdin exceeds {limit} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|e| format!("can't read stdin: {e}"))
+}
+
 fn main() -> ExitCode {
     let options = match parse_args(std::env::args().skip(1)) {
         Command::Run(options) => options,
@@ -183,14 +199,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         Some(expression) => expression,
-        None => {
-            let mut input = String::new();
-            if let Err(e) = std::io::stdin().read_to_string(&mut input) {
-                eprintln!("soos-cli: can't read stdin: {e}");
+        None => match read_bounded(std::io::stdin(), MAX_STDIN_BYTES) {
+            Ok(input) => input,
+            Err(problem) => {
+                eprintln!("soos-cli: {problem}");
                 return ExitCode::from(2);
             }
-            input
-        }
+        },
     };
     let output = run(&input, options.format, options.high_precision);
     if let Some(stdout) = output.stdout {
@@ -434,5 +449,21 @@ mod tests {
         let shown = soos_core::evaluate_one("Area: 1200 * 3 m^2 // hall", &[], &rates, false);
         let out = render(Format::Plain, shown);
         assert_eq!(out.stdout.as_deref(), Some("3,600 m^2"));
+    }
+
+    #[test]
+    fn read_bounded_accepts_under_and_at_limit() {
+        assert_eq!(read_bounded(b"1 + 1".as_slice(), 16).unwrap(), "1 + 1");
+        assert_eq!(read_bounded(b"1234".as_slice(), 4).unwrap(), "1234");
+    }
+
+    #[test]
+    fn read_bounded_rejects_input_over_limit() {
+        let err = read_bounded(b"12345".as_slice(), 4).unwrap_err();
+        assert!(err.contains("4 bytes"), "{err}");
+        // Multi-byte UTF-8 straddling the limit still reports the size cap,
+        // not invalid UTF-8.
+        let err = read_bounded("€€".as_bytes(), 4).unwrap_err();
+        assert!(err.contains("4 bytes"), "{err}");
     }
 }

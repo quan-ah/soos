@@ -19,7 +19,7 @@ soos-core = { path = "../soos-core" }
 # more memory while idle. The other default features are listed by hand,
 # except `default_fonts`: a few-KB DejaVu subset backs up JetBrains Mono
 # instead (see `install_fonts`).
-eframe = { version = "0.36", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "glow",
     "wayland",
     "x11",
@@ -33,9 +33,9 @@ serde = { version = "1", features = ["derive"] }
 # loop. Without default features, Cargo.lock also skips a gtk dependency
 # tree no build here uses.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-tray-icon = { version = "0.25", default-features = false }
+tray-icon = { version = "0.29", default-features = false }
 # Not on Linux, which has no global hotkey; see `FULL_DESKTOP`.
-global-hotkey = "0.10"
+global-hotkey = "0.11"
 
 # To hide the Dock icon with the window; see `show_in_dock`. Both are
 # already in the build through eframe and tray-icon.
@@ -49,7 +49,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-tray-icon = { version = "0.25", default-features = false, features = ["ksni"] }
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 # GNOME draws no title bar for a Wayland app; without this feature winit
 # draws a plain grey one instead of the Adwaita-style bar.
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }

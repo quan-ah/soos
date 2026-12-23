@@ -423,4 +423,60 @@ mod tests {
         src.refresh_if_stale_blocking_with_backoff();
         assert!(src.refresh.lock().unwrap().last_attempt.is_none());
     }
+
+    #[test]
+    fn rate_source_loads_disk_caches_and_stamps_order_independently() {
+        struct RemoveDirOnDrop(PathBuf);
+        impl Drop for RemoveDirOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("soos-currency-disk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let _guard = RemoveDirOnDrop(dir.clone());
+        let path = dir.join("rates.json");
+        let fetched = now_unix().saturating_sub(60);
+
+        // Valid cache on disk.
+        let valid = format!(
+            r#"{{"rates":{{"EUR":1.0,"USD":2.0,"JPY":160.0}},"fetched_at_unix":{fetched},"source_version":{CACHE_VERSION}}}"#
+        );
+        fs::write(&path, valid).unwrap();
+        let loaded = RateSource::new(path.clone());
+        assert!(!loaded.cache.read().unwrap().is_stale());
+        let age = loaded.age().unwrap();
+        assert!(age >= Duration::from_secs(60) && age < Duration::from_secs(120));
+        let stamp_a = loaded.stamp().unwrap();
+
+        // Same rates in a different key order produce the same stamp.
+        let reordered = format!(
+            r#"{{"rates":{{"JPY":160.0,"USD":2.0,"EUR":1.0}},"fetched_at_unix":{fetched},"source_version":{CACHE_VERSION}}}"#
+        );
+        fs::write(&path, reordered).unwrap();
+        assert_eq!(RateSource::new(path.clone()).stamp(), Some(stamp_a));
+        assert_eq!(
+            RateSource::with_rates(&[("JPY", 160.0), ("EUR", 1.0), ("USD", 2.0)]).stamp(),
+            Some(stamp_a)
+        );
+
+        // Stale cache version is treated as stale even when freshly fetched.
+        let old_version = CACHE_VERSION.saturating_sub(1);
+        let stale = format!(
+            r#"{{"rates":{{"EUR":1.0,"USD":2.0}},"fetched_at_unix":{},"source_version":{old_version}}}"#,
+            now_unix()
+        );
+        fs::write(&path, stale).unwrap();
+        let stale_src = RateSource::new(path.clone());
+        assert!(stale_src.cache.read().unwrap().is_stale());
+        assert!(stale_src.age().is_some());
+
+        // Corrupt JSON falls back to an empty cache.
+        fs::write(&path, "not json").unwrap();
+        let corrupt = RateSource::new(path);
+        assert_eq!(corrupt.age(), None);
+        assert_eq!(corrupt.stamp(), None);
+        assert!(corrupt.cache.read().unwrap().is_stale());
+    }
 }

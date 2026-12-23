@@ -52,6 +52,9 @@ pub(super) const POWER_TOO_LARGE: &str = "a power over 10,000 is too large to ca
 static BASE_LITERAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"0[xX][0-9a-fA-F_]*|\b(?:1[4-9]|2[0-9]|3[0-6])#[0-9A-Za-z_]*").unwrap()
 });
+/// A scientific-notation literal (`1e2`, `1.5e-3`), where `e` is not a name.
+static SCI_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b\d+(?:\.\d+)?[eE][+-]?\d+\b").unwrap());
 /// A `d` fend reads as dice: after a digit (`4d6`, also in `0o14d5`) or at
 /// the start of a word (`d20`), and followed by a digit.
 static DIE: LazyLock<Regex> =
@@ -162,12 +165,7 @@ pub(super) fn check(ctx: &fend_core::Context, expr: &str) -> Result<(), LineErro
                 "power",
             ),
         };
-        if in_function
-            && matches!(hazard, Hazard::Power)
-            && NAME
-                .captures_iter(count)
-                .any(|caps| caps.name("name").is_some())
-        {
+        if in_function && matches!(hazard, Hazard::Power) && exponent_has_name(count) {
             if could_hold_a_unit(ctx, base_of(expr, op), &arguments) {
                 return Err(LineError::own(
                     "a power of a unit inside a function needs a number, like x^2",
@@ -287,6 +285,15 @@ fn unit_power<'e>(
         total = total.saturating_add(units_in(base).saturating_mul(exponent.saturating_sub(1)));
     }
     total.saturating_mul(times)
+}
+
+/// Whether `count` holds an identifier, including implicit multiplication
+/// (`2x`), after ignoring numeric literals whose letters are syntax (`1e2`,
+/// `0x10`).
+fn exponent_has_name(count: &str) -> bool {
+    let without_base = BASE_LITERAL.replace_all(count, " ");
+    let without_sci = SCI_LITERAL.replace_all(&without_base, " ");
+    NAME.is_match(&without_sci)
 }
 
 /// Whether the base of a power in a function could hold a unit: a name in
@@ -932,9 +939,10 @@ mod tests {
     /// plain number's power is one fend can interrupt.
     #[test]
     fn a_power_that_could_hold_a_unit_is_refused_in_a_function() {
-        let ctx = ctx_with(&["r = 0.05", "len = 2 m"]);
+        let ctx = ctx_with(&["r = 0.05", "len = 2 m", "x = 1"]);
         for function in [
             r"f = \x. cm^x kg",
+            r"f = \x. cm^(2x) kg",
             "(k => cm^k kg)(400000)",
             r"g = \x. \y. x^y",
             r"h = \y. (2 m)^y",
@@ -962,6 +970,13 @@ mod tests {
         ] {
             assert_eq!(refused(&ctx, fine), None, "{fine}");
         }
+        let rates = crate::currency::RateSource::new(std::path::PathBuf::new());
+        let (_, results) =
+            crate::recalc_document("x = 1\nf = \\x. cm^(2x) kg\nf(200000)", &[], &rates);
+        assert!(
+            matches!(&results[1], crate::LineResult::Error(e) if e.short() == "needs a number"),
+            "{results:?}"
+        );
     }
 
     /// A function's power counts the functions its body calls, once per

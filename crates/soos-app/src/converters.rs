@@ -31,7 +31,7 @@ pub(crate) fn converters_page(
     statuses: &[Option<Result<String, String>>],
     decimal_comma: bool,
 ) {
-    let id = egui::Id::new("converters-text");
+    let id = egui::Id::unique("converters-text");
     let shown: Vec<Option<Result<String, &str>>> = statuses
         .iter()
         .map(|status| match status.as_ref()? {
