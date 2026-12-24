@@ -34,6 +34,9 @@ pub(crate) struct StatusMessage {
 
 impl SoosApp {
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui, palette: Palette) {
+        if self.modal_open() {
+            self.capturing_hotkey = false;
+        }
         #[cfg(not(target_os = "linux"))]
         if self.capturing_hotkey {
             self.handle_hotkey_capture(ui.ctx());
@@ -186,6 +189,8 @@ impl SoosApp {
         {
             self.show_example = !self.show_example;
             if self.show_example {
+                self.capturing_hotkey = false;
+                self.hotkey_message = None;
                 // So the document doesn't take keystrokes behind the overlay.
                 ui.ctx().memory_mut(|m| m.stop_text_input());
             }
@@ -198,6 +203,8 @@ impl SoosApp {
             .clicked()
         {
             self.show_settings = true;
+            self.capturing_hotkey = false;
+            self.hotkey_message = None;
             // So the document doesn't take keystrokes behind the panel.
             ui.ctx().memory_mut(|m| m.stop_text_input());
         }
@@ -271,6 +278,8 @@ impl SoosApp {
         };
         if setting_row(ui, palette, "Your converters", &count).clicked() {
             self.show_converters = true;
+            self.capturing_hotkey = false;
+            self.hotkey_message = None;
             close = true;
         }
         let version = concat!(env!("CARGO_PKG_VERSION"), ", check for a newer one");

@@ -133,7 +133,8 @@ pub(crate) fn gutter_width(cells: &[Option<Cell>], available_width: f32) -> f32 
         .filter(|cell| cell.shown.error.is_none())
         .map(cell_width)
         .fold(0.0_f32, f32::max);
-    (widest_value + GUTTER_PAD * 2.0).clamp(MIN_GUTTER, available_width * MAX_GUTTER_FRACTION)
+    let max = (available_width * MAX_GUTTER_FRACTION).max(0.0);
+    (widest_value + GUTTER_PAD * 2.0).clamp(MIN_GUTTER.min(max), max)
 }
 
 /// An error may use the free space to the left on its own line, but never
@@ -467,5 +468,20 @@ mod tests {
                 caret.center().y
             );
         }
+    }
+
+    #[test]
+    fn gutter_width_handles_narrow_and_zero_widths() {
+        let cells = result_cells(
+            "1 + 1",
+            &[soos_core::LineResult::Value("2".into())],
+            false,
+            false,
+        );
+        assert_eq!(gutter_width(&cells, 0.0), 0.0);
+        assert_eq!(gutter_width(&cells, -10.0), 0.0);
+        assert_eq!(gutter_width(&cells, 100.0), 100.0 * MAX_GUTTER_FRACTION);
+        assert_eq!(gutter_width(&cells, 199.0), 199.0 * MAX_GUTTER_FRACTION);
+        assert_eq!(gutter_width(&cells, 400.0), MIN_GUTTER);
     }
 }

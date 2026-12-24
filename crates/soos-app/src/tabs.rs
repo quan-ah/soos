@@ -306,6 +306,9 @@ impl SoosApp {
     /// the document. Cmd/Ctrl+W takes over the editor's delete-previous-word
     /// where a platform binds it.
     pub(crate) fn handle_tab_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.overlay_open() {
+            return;
+        }
         use egui::{Key, Modifiers};
         let consume = |ctx: &egui::Context, mods: Modifiers, key: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(mods, key)))

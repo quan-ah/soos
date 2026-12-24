@@ -324,6 +324,12 @@ pub(crate) fn rewrite(
         .into_owned();
     let expr = CLOCK_DIFFERENCE
         .replace_all(&expr, |caps: &Captures| {
+            let whole = caps.get(0).unwrap();
+            if expr[..whole.start()].ends_with([':', '.'])
+                || expr[whole.end()..].starts_with([':', '.'])
+            {
+                return whole.as_str().to_string();
+            }
             match (clock_time(&caps["a"]), clock_time(&caps["b"])) {
                 (Some(a), Some(b)) => {
                     let minutes = a.duration_since(b).as_mins();
@@ -462,8 +468,9 @@ fn whole_part(part: &str) -> bool {
 /// bracket (or line) after an `on` or `off` is bracketed when it holds
 /// another phrase, so `5% on 20% off 100` is `5% on (20% off 100)`, 84.
 fn bracket_chained_phrases(expr: &str) -> String {
-    static ON_OR_OFF: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)%\s+(?:on|off)\s+").unwrap());
+    static ON_OR_OFF: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)%\s+(?:(?:on|off)(?:\s+what\s+is)?|of\s+what\s+is)\s+").unwrap()
+    });
     static ANOTHER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)%\s+(?:on|off|of\s+what\s+is)\s").unwrap());
     // Where the bracket that `start` is in closes, or the end.
@@ -573,7 +580,7 @@ fn percent_of_the_left(expr: &str, is_percent: &dyn Fn(&str) -> bool) -> String 
                 c.is_alphanumeric() || matches!(c, ')' | '%' | '_' | '.' | '\u{b0}' | '\'' | '!')
             }) && !(out.ends_with(['e', 'E'])
                 && out[..out.len() - 1].ends_with(|c: char| c.is_ascii_digit()));
-            if after_an_operand && !is_percent(left) {
+            if after_an_operand && !is_percent(&percent_factors(left)) {
                 let percent_of_left = format!("({left}) * (1 {} {}/100)", &caps["op"], &caps["p"]);
                 out.truncate(start);
                 out.push_str(&percent_of_left);

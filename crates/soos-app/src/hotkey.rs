@@ -91,7 +91,7 @@ pub(crate) fn is_bare_modifier_key(key: egui::Key) -> bool {
 const NEEDS_MODIFIER: &str = if cfg!(target_os = "macos") {
     "Hold Cmd, Ctrl or Option with that key"
 } else {
-    "Hold Ctrl, Alt or Win with that key"
+    "Hold Ctrl or Alt with that key"
 };
 
 /// A global hotkey takes its key away from every other app, so a key that
@@ -303,5 +303,11 @@ mod tests {
     fn load_hotkey_falls_back_to_default_when_nothing_saved() {
         let saved = SavedState::default();
         assert_eq!(load_hotkey(&saved), default_hotkey());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn windows_modifier_hint_does_not_mention_win() {
+        assert!(!NEEDS_MODIFIER.contains("Win"), "{NEEDS_MODIFIER}");
     }
 }

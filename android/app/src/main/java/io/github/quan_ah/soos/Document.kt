@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -139,10 +140,6 @@ fun Document(state: AppState, palette: Palette, modifier: Modifier = Modifier) {
         )
     }
     val highlighter = remember(palette) { Highlighter(palette) }
-    val focus = remember { FocusRequester() }
-    // A new or switched-to tab opens with the keyboard up and the caret
-    // where it was (at the end, in a tab that was just loaded).
-    LaunchedEffect(tab.id) { focus.requestFocus() }
 
     val charWidth = with(LocalDensity.current) { (FontSize * CharWidthEm).toDp() }
     val text = tab.text
@@ -152,81 +149,88 @@ fun Document(state: AppState, palette: Palette, modifier: Modifier = Modifier) {
             text.forEachIndexed { i, c -> if (c == '\n') add(i + 1) }
         }
     }
-    var layout by remember(tab.id) { mutableStateOf<TextLayoutResult?>(null) }
     val caretLine = lineStarts.indexOfLast { it <= tab.value.selection.end }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val gutter = gutterWidth(cells, maxWidth - PagePad * 2, charWidth)
         // Read here: inside the nested Box this scope's size isn't reachable.
         val viewport = maxHeight
-        Box(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = PagePad, vertical = 12.dp),
-        ) {
-            BasicTextField(
-                value = tab.value,
-                onValueChange = { state.edit(tab, it) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = gutter + ColumnGap)
-                    // A tap below the text still places the caret.
-                    .defaultMinSize(minHeight = viewport - 24.dp)
-                    .focusRequester(focus),
-                textStyle = style,
-                cursorBrush = SolidColor(palette.plain),
-                visualTransformation = highlighter,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                ),
-                onTextLayout = { layout = it },
-                decorationBox = { field ->
-                    Box {
-                        if (text.isEmpty()) {
-                            BasicText(PLACEHOLDER, style = style.copy(color = palette.comment))
+        // Keep each tab's BasicTextField (undo history) and scroll state apart.
+        key(tab.id) {
+            val focus = remember { FocusRequester() }
+            // A new or switched-to tab opens with the keyboard up and the caret
+            // where it was (at the end, in a tab that was just loaded).
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = PagePad, vertical = 12.dp),
+            ) {
+                BasicTextField(
+                    value = tab.value,
+                    onValueChange = { state.edit(tab, it) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = gutter + ColumnGap)
+                        // A tap below the text still places the caret.
+                        .defaultMinSize(minHeight = viewport - 24.dp)
+                        .focusRequester(focus),
+                    textStyle = style,
+                    cursorBrush = SolidColor(palette.plain),
+                    visualTransformation = highlighter,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                    ),
+                    onTextLayout = { layout = it },
+                    decorationBox = { field ->
+                        Box {
+                            if (text.isEmpty()) {
+                                BasicText(PLACEHOLDER, style = style.copy(color = palette.comment))
+                            }
+                            field()
                         }
-                        field()
-                    }
-                },
-            )
+                    },
+                )
 
-            val measured = layout
-            if (measured != null) {
-                cells.forEachIndexed { line, cell ->
-                    if (cell == null || line >= lineStarts.size) return@forEachIndexed
-                    val isError = cell.error != null
-                    if (isError && typing && line == caretLine) return@forEachIndexed
-                    val offset = lineStarts[line].coerceAtMost(measured.layoutInput.text.length)
-                    val top = measured.getLineTop(measured.getLineForOffset(offset))
-                    val color = if (isError) palette.error else palette.result
-                    BasicText(
-                        text = cell.text,
-                        style = style.copy(
-                            color = if (stale) lerp(color, palette.background, STALE_DIM) else color,
-                            fontWeight = if (cell.total && !isError) FontWeight.Bold else FontWeight.Normal,
-                            textAlign = TextAlign.End,
-                        ),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset { IntOffset(0, top.toInt()) }
-                            .width(gutter)
-                            // A value copies; an error says what's wrong, in the status bar.
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = if (isError) "Show the error" else "Copy the result",
-                            ) {
-                                if (cell.error != null) {
-                                    state.show(cell.error, error = true, forMillis = 4000)
-                                } else {
-                                    state.copy(cell)
-                                }
-                            },
-                    )
+                val measured = layout
+                if (measured != null) {
+                    cells.forEachIndexed { line, cell ->
+                        if (cell == null || line >= lineStarts.size) return@forEachIndexed
+                        val isError = cell.error != null
+                        if (isError && typing && line == caretLine) return@forEachIndexed
+                        val offset = lineStarts[line].coerceAtMost(measured.layoutInput.text.length)
+                        val top = measured.getLineTop(measured.getLineForOffset(offset))
+                        val color = if (isError) palette.error else palette.result
+                        BasicText(
+                            text = cell.text,
+                            style = style.copy(
+                                color = if (stale) lerp(color, palette.background, STALE_DIM) else color,
+                                fontWeight = if (cell.total && !isError) FontWeight.Bold else FontWeight.Normal,
+                                textAlign = TextAlign.End,
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset { IntOffset(0, top.toInt()) }
+                                .width(gutter)
+                                // A value copies; an error says what's wrong, in the status bar.
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = if (isError) "Show the error" else "Copy the result",
+                                ) {
+                                    if (cell.error != null) {
+                                        state.show(cell.error, error = true, forMillis = 4000)
+                                    } else {
+                                        state.copy(cell)
+                                    }
+                                },
+                        )
+                    }
                 }
             }
         }

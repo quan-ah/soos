@@ -20,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -113,6 +114,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
     private var refreshing = false
     private var saveJob: Job? = null
     private val writeLock = Any()
+    private var calculatedForTab: Long? = null
 
     /** The tab, and its text, that Soos was closed in the middle of calculating at the last launch. */
     private var paused: Pair<Long, String>? = null
@@ -164,9 +166,17 @@ class AppState(app: Application) : AndroidViewModel(app) {
 
     private fun recalculate() {
         val tab = activeTab
+        if (calculatedForTab != null && calculatedForTab != tab.id) {
+            calculated = calculated?.copy(lines = emptyList())
+        }
+        calculatedForTab = tab.id
         val check = checkPaused(paused, tab.id, tab.text)
         paused = check.nextPaused
         if (check.shouldPause) {
+            generation += 1
+            requested = generation
+            received = generation
+            Engine.cancelOlderThan(generation)
             calculated = null
             return
         }
@@ -297,7 +307,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
         saveJob = viewModelScope.launch {
             delay(SAVE_AFTER_MS)
             val json = snapshot()
-            val error = withContext(Dispatchers.IO) { write(json) }
+            val error = withContext(Dispatchers.IO) { write(json) { isActive } }
             if (error != null) show(error, error = true, forMillis = 5000)
         }
     }
@@ -308,8 +318,8 @@ class AppState(app: Application) : AndroidViewModel(app) {
         write(snapshot())?.let { show(it, error = true, forMillis = 5000) }
     }
 
-    private fun write(json: String): String? = try {
-        synchronized(writeLock) { writeAtomically(stateFile, json) }
+    private fun write(json: String, stillWanted: () -> Boolean = { true }): String? = try {
+        writeAtomicallyIfWanted(writeLock, stateFile, json, stillWanted)
         null
     } catch (e: IOException) {
         "Couldn't save your tabs: ${e.message}"

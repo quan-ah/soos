@@ -328,11 +328,13 @@ fn parse_day(text: &str, today: Date) -> Option<Date> {
         return Date::strptime("%Y-%m-%d", iso).ok();
     }
     let text = text.replace(',', "");
-    ["%d %b %Y", "%b %d %Y"].iter().find_map(|format| {
-        Date::strptime(format, &text)
-            .or_else(|_| Date::strptime(format, format!("{text} {}", today.year())))
-            .ok()
-    })
+    ["%d %b %Y", "%b %d %Y", "%d %B %Y", "%B %d %Y"]
+        .iter()
+        .find_map(|format| {
+            Date::strptime(format, &text)
+                .or_else(|_| Date::strptime(format, format!("{text} {}", today.year())))
+                .ok()
+        })
 }
 
 /// One day taken from another: `@2026-12-25 - @2026-12-01`, or
@@ -809,5 +811,27 @@ mod tests {
         );
         let result = eval_date_at("5 hours before 15 nov", now);
         assert!(matches!(result, Some(Err(e)) if e.contains("no time of day")));
+    }
+
+    #[test]
+    fn parse_day_accepts_full_month_names() {
+        let now = at(2026, 9, 14, 10, 30);
+        let ok = |s: &str| Some(Ok(s.to_string()));
+        assert_eq!(
+            eval_date_at("1 month before November 15, 2027", now),
+            ok("Friday, 15 October 2027")
+        );
+        assert_eq!(
+            eval_date_at("1 month before 15 November 2027", now),
+            ok("Friday, 15 October 2027")
+        );
+        assert_eq!(
+            eval_date_at("1 day after November 15", now),
+            ok("Monday, 16 November 2026")
+        );
+        assert_eq!(
+            eval_date_at("1 day after 15 November", now),
+            ok("Monday, 16 November 2026")
+        );
     }
 }

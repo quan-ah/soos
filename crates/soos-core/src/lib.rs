@@ -68,7 +68,7 @@ fn new_context(rates: &currency::RateSource) -> fend_core::Context {
 ///
 /// A debug build gets 64 MiB: its frames are far bigger. Only touched pages
 /// are committed, so the larger reserve costs nothing until it is used.
-const STACK_SIZE: usize = if cfg!(debug_assertions) { 64 } else { 8 } * 1024 * 1024;
+pub(crate) const STACK_SIZE: usize = if cfg!(debug_assertions) { 64 } else { 8 } * 1024 * 1024;
 
 /// Runs `f` on a new thread with a [`STACK_SIZE`] stack.
 #[cfg(test)]
