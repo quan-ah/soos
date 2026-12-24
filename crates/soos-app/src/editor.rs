@@ -11,7 +11,9 @@ use eframe::egui::text::{CCursor, CCursorRange, LayoutJob};
 use soos_core::format::{result_cells, Cell};
 use soos_core::highlight::TokenKind;
 
-use crate::style::{mono, mono_bold, text_format, text_format_in, Palette, CHAR_WIDTH};
+use crate::style::{
+    mono, mono_bold, text_format, text_format_in, Palette, CHAR_WIDTH, LINE_HEIGHT,
+};
 use crate::SoosApp;
 
 /// Shown in an empty document.
@@ -99,6 +101,9 @@ pub(crate) fn layout_job(
     type Kept = egui::cache::FrameCache<LayoutJob, Highlighter>;
     let mut job = ctx.memory_mut(|m| m.caches.cache::<Kept>().get((text, palette)).clone());
     job.wrap.max_width = wrap_width;
+    // Empty buffers and leading blank lines have no glyphs on row 0; keep
+    // row 0 at `LINE_HEIGHT` so the caret lines up with the placeholder.
+    job.first_row_min_height = LINE_HEIGHT;
     job
 }
 
@@ -428,5 +433,39 @@ mod tests {
             (ink_center - row_center).abs() < 2.0,
             "ink_center={ink_center}, row_center={row_center}"
         );
+    }
+
+    /// Empty buffers and blank lines keep `LINE_HEIGHT`, so the caret aligns
+    /// with the placeholder and never shrinks or shifts up when typing starts.
+    #[test]
+    fn empty_editor_caret_matches_placeholder_line_height() {
+        let ctx = egui::Context::default();
+        crate::style::install_fonts(&ctx);
+        ctx.begin_pass(egui::RawInput::default());
+
+        let placeholder = ctx.fonts_mut(|f| {
+            f.layout_job(LayoutJob::single_section(
+                PLACEHOLDER.to_owned(),
+                text_format(Palette::DARK.comment),
+            ))
+        });
+        let first_glyph = &placeholder.rows[0].row.glyphs[0];
+        let ink_center =
+            first_glyph.pos.y + first_glyph.uv_rect.offset.y + first_glyph.uv_rect.size.y / 2.0;
+
+        for text in ["", "\n1 + 1", "1 + 1\n", "1 + 1\n\n2 + 2"] {
+            let job = layout_job(&ctx, text, f32::INFINITY, Palette::DARK);
+            let galley = ctx.fonts_mut(|f| f.layout_job(job));
+            for row in &galley.rows {
+                assert_eq!(row.size.y, placeholder.rows[0].size.y, "{text:?}");
+            }
+            let caret = galley.pos_from_cursor(CCursor::new(0));
+            assert_eq!(caret.height(), placeholder.rows[0].size.y, "{text:?}");
+            assert!(
+                (caret.center().y - ink_center).abs() < 1.0,
+                "{text:?}: caret_center={}, ink_center={ink_center}",
+                caret.center().y
+            );
+        }
     }
 }
