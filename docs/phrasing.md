@@ -19,6 +19,9 @@ number formats, functions and code operators, and the limits it sets.
 ![Percent of, on, off and of what is](img/percent.svg)
 
 - `15% of 200` is 30, and so is `200 * 15%`.
+- A variable holding a percent stays a percent when multiplied by a
+  plain number: with `fee = 15%`, `100 * fee` is 1,500% and
+  `100 * fee + 20%` is 1,520%, while typed `100 * 15%` is 15.
 - `on` adds a percent and `off` takes it away: `5% on 30` is 31.5, and
   `20% off 40` is 32.
 - `10 as a % of 40` is 25%, a percent like any other: on the next line,

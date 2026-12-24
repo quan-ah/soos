@@ -2,6 +2,7 @@
 //! Soos adds.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use jiff::ZonedDateTime;
@@ -45,18 +46,46 @@ static FEND_DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{1,2} [A-Z][a-z]+ -?\d+$").unwrap()
 });
 
-/// A wall-clock cutoff that fend polls inside its long-running loops.
-struct Deadline(std::time::Instant);
+/// Stack room one `fend-core` evaluation may consume before `Deadline`
+/// interrupts it as too nested, leaving half of [`crate::STACK_SIZE`] free
+/// in both debug (64 MiB) and release (8 MiB) builds.
+const MAX_EVAL_STACK: usize = crate::STACK_SIZE / 2;
+
+/// A wall-clock and stack-depth cutoff that fend polls inside `ast::evaluate`
+/// and its long-running loops.
+struct Deadline {
+    until: std::time::Instant,
+    stack_base: usize,
+    stack_exceeded: AtomicBool,
+}
 
 impl Deadline {
+    #[inline(never)]
     fn new(budget: std::time::Duration) -> Self {
-        Self(std::time::Instant::now() + budget)
+        let anchor = 0u8;
+        Self {
+            until: std::time::Instant::now() + budget,
+            stack_base: std::hint::black_box(&anchor) as *const u8 as usize,
+            stack_exceeded: AtomicBool::new(false),
+        }
+    }
+
+    fn stack_exceeded(&self) -> bool {
+        self.stack_exceeded.load(Ordering::Relaxed)
     }
 }
 
 impl fend_core::Interrupt for Deadline {
     fn should_interrupt(&self) -> bool {
-        std::time::Instant::now() >= self.0 || cancelled()
+        let here = 0u8;
+        let used = self
+            .stack_base
+            .abs_diff(std::hint::black_box(&here) as *const u8 as usize);
+        if used >= MAX_EVAL_STACK {
+            self.stack_exceeded.store(true, Ordering::Relaxed);
+            return true;
+        }
+        std::time::Instant::now() >= self.until || cancelled()
     }
 }
 
@@ -174,6 +203,9 @@ pub(crate) fn eval_line_at(
     expr: &str,
     now: &ZonedDateTime,
 ) -> Result<Evaluated, LineError> {
+    if expr.len() > MAX_EXPR_LEN {
+        return Err(LineError::TooLong);
+    }
     if let Some(date) = preprocess::eval_date(expr, now) {
         return date.map(|display| Evaluated {
             display,
@@ -190,6 +222,12 @@ pub(crate) fn eval_line_at(
     let rewritten = preprocess::rewrite(expr, &|name| holds_a_unit(ctx, name), &|left| {
         is_a_percent(ctx, left)
     });
+    if CLOCK_WITH_SECONDS.is_match(&rewritten.expr) {
+        return Err(LineError::own(
+            "times with seconds aren't supported; write hours and minutes, like 10:00 - 1:00",
+            "unsupported time",
+        ));
+    }
     if STRAY_CLOCK.is_match(&rewritten.expr) {
         // `3PM in Atlantis`: the place is what's wrong, as with `now`.
         if let Some(unknown) = unknown_place(ctx, expr) {
@@ -208,7 +246,11 @@ pub(crate) fn eval_line_at(
     guard::check(ctx, &rewritten.expr)?;
     let deadline = Deadline::new(EVAL_TIMEOUT);
     if let Some(var) = &rewritten.percent_var {
-        let held = fend_core::evaluate_with_interrupt(var, ctx, &deadline)?;
+        let held = match fend_core::evaluate_with_interrupt(var, ctx, &deadline) {
+            Ok(held) => held,
+            Err(_) if deadline.stack_exceeded() => return Err(LineError::plain("too nested")),
+            Err(error) => return Err(error.into()),
+        };
         if !held.get_main_result().ends_with('%') {
             return Err(LineError::own(
                 format!("'{var}' is not a percent; 'on' needs one, like fee = 8%"),
@@ -218,6 +260,7 @@ pub(crate) fn eval_line_at(
     }
     let r = match fend_core::evaluate_with_interrupt(&rewritten.expr, ctx, &deadline) {
         Ok(r) => r,
+        Err(_) if deadline.stack_exceeded() => return Err(LineError::plain("too nested")),
         Err(error) => {
             let retried = plain_terms_in_unit(ctx, &rewritten.expr, &error).and_then(|tagged| {
                 fend_core::evaluate_with_interrupt(&tagged, ctx, &deadline).ok()
@@ -450,6 +493,10 @@ fn tag_plain_terms(expr: &str, unit: &str, same_unit: &dyn Fn(&str) -> bool) -> 
     }
     (tagged && has_unit).then_some(out)
 }
+
+/// A time written with seconds (`1:00:00`), which Soos doesn't support.
+static CLOCK_WITH_SECONDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b\d{1,2}:\d{2}:\d{2}\b").unwrap());
 
 /// A time of day that [`preprocess`] didn't answer or turn into a duration
 /// (`3PM * 2`). fend has no `AM` or `PM`, so without this the line would say
@@ -1159,7 +1206,7 @@ mod tests {
 
         let long_place = "3PM in ".to_string() + &"a/".repeat(20_000) + "a";
         let err = eval_line(&mut ctx, &long_place).err().unwrap();
-        assert_eq!(err.short(), "unsupported time");
+        assert_eq!(err.short(), "too long");
         let deep_place = "3PM in ".to_string() + &"a/".repeat(MAX_EXPR_NESTING_DEPTH + 1) + "a";
         let err = eval_line(&mut ctx, &deep_place).err().unwrap();
         assert_eq!(err.short(), "unsupported time");
@@ -1311,5 +1358,93 @@ mod tests {
         assert_eq!(eval(&mut ctx, "5.3e3 + 1"), Ok("5301".to_string()));
         let ev = eval_line(&mut ctx, "5300 in sci").unwrap();
         assert_eq!(ev.value.as_deref(), Some("5300"));
+    }
+
+    #[test]
+    fn percent_after_product_or_quotient_scales_the_left_side() {
+        let mut ctx = fend_core::Context::new();
+        for (expr, shown) in [
+            ("100 * 15% + 20%", "18"),
+            ("(100 * 15%) + 20%", "18"),
+            ("100 / 20% + 10%", "550"),
+            ("200 * 10% - 50%", "10"),
+            ("2 * 15% + 3%", "0.309"),
+            ("5% + 3%", "8%"),
+            ("10% * 50% + 20%", "25%"),
+            ("100 + 10 * 15%", "101.5"),
+            ("100 + 20%", "120"),
+        ] {
+            assert_eq!(eval(&mut ctx, expr), Ok(shown.to_string()), "{expr}");
+        }
+
+        // A variable holding a percent stays a percent when multiplied by a
+        // plain number.
+        assert_eq!(eval(&mut ctx, "fee = 15%"), Ok("15%".to_string()));
+        for (expr, shown) in [
+            ("100 * fee", "1,500%"),
+            ("100 * fee + 20%", "1,520%"),
+            ("fee * 2 + 3%", "33%"),
+        ] {
+            let display = eval(&mut ctx, expr).unwrap();
+            let cell = crate::format::shown(&crate::LineResult::Value(display), false).unwrap();
+            assert_eq!(cell.text, shown, "{expr}");
+        }
+    }
+
+    #[test]
+    fn over_max_len_input_is_rejected_before_rewrite() {
+        let mut ctx = fend_core::Context::new();
+        let wide_clock = format!("10:00{} - 1:00", " ".repeat(MAX_EXPR_LEN));
+        assert_eq!(
+            eval_line(&mut ctx, &wide_clock).err(),
+            Some(LineError::TooLong)
+        );
+        let many_percents = format!("1{}", "+1%".repeat(2000));
+        assert_eq!(
+            eval_line(&mut ctx, &many_percents).err(),
+            Some(LineError::TooLong)
+        );
+    }
+
+    #[test]
+    fn chained_what_is_and_hms_times() {
+        let mut ctx = fend_core::Context::new();
+        let display = eval(&mut ctx, "5% off what is 20% off 100").unwrap();
+        let shown = crate::format::shown(&crate::LineResult::Value(display), false);
+        assert_eq!(shown.unwrap().text, "\u{2248} 84.2105");
+        assert_eq!(
+            eval(&mut ctx, "5% of what is 20% off 100"),
+            Ok("1600".to_string())
+        );
+        assert_eq!(
+            eval(&mut ctx, "5% on what is 20% off 126"),
+            Ok("96".to_string())
+        );
+
+        for bad in ["10:00 - 1:00:00", "1:00:00 - 10:00"] {
+            let err = eval_line(&mut ctx, bad).err().expect("expected error");
+            assert_eq!(err.short(), "unsupported time", "{bad}: {err}");
+            assert!(err.to_string().contains("seconds"), "{bad}: {err}");
+            assert!(err.to_string().contains("10:00 - 1:00"), "{bad}: {err}");
+        }
+        assert_eq!(eval(&mut ctx, "10:00 - 1:00"), Ok("9 hours".to_string()));
+    }
+
+    #[test]
+    fn stack_headroom_guard_interrupts_before_overflow() {
+        crate::on_big_stack(|| {
+            let mut ctx = fend_core::Context::new();
+            let deadline = Deadline::new(std::time::Duration::from_secs(5));
+            let result = fend_core::evaluate_with_interrupt(
+                r"(\x. (x)(x))(\x. (x)(x))",
+                &mut ctx,
+                &deadline,
+            );
+            assert!(result.is_err());
+            assert!(
+                deadline.stack_exceeded(),
+                "expected stack guard to trip before the 5s timer"
+            );
+        });
     }
 }

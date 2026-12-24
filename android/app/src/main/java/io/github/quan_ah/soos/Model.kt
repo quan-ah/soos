@@ -97,6 +97,22 @@ fun writeAtomically(file: File, text: String) {
 }
 
 /**
+ * Replaces `file` with `text` under `lock`, skipping the write if `stillWanted`
+ * became false while waiting for `lock`.
+ */
+fun writeAtomicallyIfWanted(
+    lock: Any,
+    file: File,
+    text: String,
+    stillWanted: () -> Boolean,
+) {
+    synchronized(lock) {
+        if (!stillWanted()) return
+        writeAtomically(file, text)
+    }
+}
+
+/**
  * A tab's title: its first non-empty line without a leading `#` or `//`, or
  * "Tab N" while it has none. The desktop's `tab_title`.
  */

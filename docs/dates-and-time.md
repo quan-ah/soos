@@ -8,8 +8,9 @@ what each line answers. `before` and `after` count from a date:
 
 ![35 days before and after a date, and a date written with @](img/dates.svg)
 
-- After `before` or `after`, write `15 nov`, `nov 15` or `15 nov 2027`.
-  Without a year, `15 nov` is 15 November this year.
+- After `before` or `after`, write short or full month names in either
+  order, with or without a year: `15 nov`, `nov 15`, `15 nov 2027` or
+  `November 15, 2027`. Without a year, `15 nov` is 15 November this year.
 - Anywhere else, put an `@` in front: `@2026-12-25` on its own, or plus or
   minus days, weeks, months or years: `@2026-12-25 + 1 month`. A bare
   `15 nov` is an error there.

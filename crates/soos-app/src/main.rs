@@ -171,6 +171,9 @@ struct SoosApp {
     /// The active tab's results, one per line -- possibly for an older
     /// version of its text while a recalculation runs.
     results: Vec<LineResult>,
+    /// The tab `results` belong to; cleared immediately on a tab switch so
+    /// another tab's answers are never shown or copied.
+    results_for_tab: u64,
     /// The result column as last drawn, and what it was made from.
     cells: Vec<Option<soos_core::format::Cell>>,
     cells_for: Option<u64>,
@@ -281,12 +284,14 @@ impl SoosApp {
         let current_hotkey = load_hotkey(&saved);
         let (tabs, next_tab_id) = load_tabs(saved.tabs);
         let active = saved.active.min(tabs.len() - 1);
+        let results_for_tab = tabs[active].id;
         Self {
             tabs,
             active,
             closed: Vec::new(),
             next_tab_id,
             results: Vec::new(),
+            results_for_tab,
             cells: Vec::new(),
             cells_for: None,
             recalculator,
@@ -341,12 +346,31 @@ impl SoosApp {
             .is_some_and(|(id, text)| tab.id == *id && tab.text == *text)
     }
 
+    pub(crate) fn modal_open(&self) -> bool {
+        self.show_converters || self.show_example || self.show_settings
+    }
+
+    pub(crate) fn overlay_open(&self) -> bool {
+        self.modal_open() || self.capturing_hotkey
+    }
+
     /// Ask for a recalculation if the text (or tab) or the converters
     /// changed, and take its result if it's ready within `wait`. Called
     /// every frame.
     fn recalc(&mut self, wait: std::time::Duration) {
+        let active_id = self.tabs[self.active].id;
+        let tab_changed = active_id != self.results_for_tab;
+        if tab_changed {
+            self.results.clear();
+            self.cells.clear();
+            self.cells_for = None;
+            self.opened_error = None;
+            self.results_for_tab = active_id;
+        }
         if self.active_tab_paused() {
             self.results.clear();
+            self.cells.clear();
+            self.cells_for = None;
             self.last_text.clear();
             return;
         }
@@ -358,8 +382,8 @@ impl SoosApp {
             self.paused = None;
         }
         let text_changed = self.active_text() != self.last_text;
-        if text_changed || self.converters != self.last_converters {
-            if text_changed {
+        if tab_changed || text_changed || self.converters != self.last_converters {
+            if text_changed && !tab_changed {
                 self.last_edit = Some(Instant::now());
                 self.opened_error = None;
             }
@@ -538,15 +562,16 @@ impl eframe::App for SoosApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let palette = Palette::of(ui.ctx().theme());
-        if !self.capturing_hotkey {
-            self.handle_tab_shortcuts(ui.ctx());
-        }
+        self.handle_tab_shortcuts(ui.ctx());
         // The tab strip and the document span the full width; each part
         // keeps `APP_PADDING` inside itself, so the document's scrollbar
         // runs along the window's edge.
         // One tab's title would only repeat its first line.
         if self.tabs.len() > 1 {
             self.tab_bar(ui, palette);
+        }
+        if self.tabs[self.active].id != self.results_for_tab {
+            self.recalc(WAIT_FOR_RESULT);
         }
         egui::Frame::central_panel(&ui.style().clone())
             .fill(palette.background)
@@ -824,5 +849,58 @@ mod tests {
         assert_eq!(app(true, line).raw_converters()[0].factor, "0.3048");
         // Off, the engine reads what was typed.
         assert_eq!(app(false, line).raw_converters()[0].factor, "0,3048");
+    }
+
+    #[test]
+    fn switching_tabs_clears_previous_tab_results_but_edits_keep_them() {
+        let mut app = app(false, "");
+        app.tabs[0].text = "1 + 1".to_string();
+        app.recalc(std::time::Duration::from_secs(5));
+        assert_eq!(app.results, [LineResult::Value("2".to_string())]);
+
+        // An ordinary edit keeps the current tab's results until the new ones arrive.
+        app.tabs[0].text = "9999999!".to_string();
+        app.recalc(std::time::Duration::ZERO);
+        assert_eq!(app.results, [LineResult::Value("2".to_string())]);
+
+        // Switching tabs must never leave the previous tab's results visible.
+        app.new_tab();
+        app.tabs[1].text = "9999999!".to_string();
+        app.recalc(std::time::Duration::ZERO);
+        assert!(
+            app.results.is_empty(),
+            "previous tab's results leaked into new tab: {:?}",
+            app.results
+        );
+    }
+
+    #[test]
+    fn modals_block_tab_shortcuts_and_cancel_hotkey_capture() {
+        let ctx = egui::Context::default();
+        crate::style::install_fonts(&ctx);
+        let mut app = app(false, "");
+        app.show_settings = true;
+        app.capturing_hotkey = true;
+
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::T,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.handle_tab_shortcuts(ui.ctx());
+            app.status_bar(ui, Palette::DARK);
+        });
+        out.textures_delta.clear();
+        assert_eq!(app.tabs.len(), 1, "tab shortcut fired behind open modal");
+        assert!(
+            !app.capturing_hotkey,
+            "hotkey capture stayed active while modal was open"
+        );
     }
 }

@@ -157,4 +157,26 @@ class ModelTest {
         // No guard set runs normally.
         assertEquals(PauseCheck(shouldPause = false, nextPaused = null), checkPaused(null, 4L, "bad"))
     }
+
+    @Test
+    fun cancelledWriteWaitingOnLockDoesNotOverwriteNewerSave() {
+        val dir = folder()
+        val file = File(dir, "state.json")
+        val lock = Any()
+        val active = java.util.concurrent.atomic.AtomicBoolean(true)
+        val started = java.util.concurrent.CountDownLatch(1)
+        lateinit var staleWriter: Thread
+        synchronized(lock) {
+            staleWriter = Thread {
+                started.countDown()
+                writeAtomicallyIfWanted(lock, file, "stale") { active.get() }
+            }.apply { start() }
+            started.await()
+            // Cancel before releasing the lock, as saveNow() does after writing newer data.
+            active.set(false)
+            writeAtomically(file, "newer")
+        }
+        staleWriter.join()
+        assertEquals("newer", file.readText())
+    }
 }

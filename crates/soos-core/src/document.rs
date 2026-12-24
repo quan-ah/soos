@@ -950,7 +950,7 @@ pub(crate) fn recalc(
                     && (SUM.is_match(&expr) || AVG.is_match(&expr));
                 let key = keys.of(&expr, &running);
                 let refused = keys.refused(&expr);
-                let evaluated = match refused.clone() {
+                let evaluated = match refused {
                     Some(error) => Err(error),
                     None => watchdog::watch(key, || {
                         eval_expr(ctx, &expr, aggregate, &running, now)
@@ -958,7 +958,7 @@ pub(crate) fn recalc(
                     })
                     .unwrap_or_else(|| Err(watchdog::too_complex())),
                 };
-                keys.after(&expr, key, refused.is_some());
+                keys.after(&expr, key, evaluated.is_err());
                 match evaluated {
                     // Words with nothing to calculate are a note, as a
                     // `//` comment is.
@@ -1681,5 +1681,24 @@ mod tests {
         let (_, results) = define_all(&converters);
         assert!(results[63].is_ok());
         assert!(results[64].is_err());
+    }
+
+    /// A failed reassignment leaves the old function in fend's context, so
+    /// `LineKeys` must keep tracking it and refuse a later cycle.
+    #[test]
+    fn failed_reassignment_keeps_function_tracking() {
+        let mut ctx = fend_core::Context::new();
+        let results = recalc(
+            &mut ctx,
+            "fna = \\x. fnb(x)\nfna = 1 / 0\nfnb = \\x. fna(x)",
+            &ZonedDateTime::now(),
+            0,
+        );
+        assert!(matches!(&results[1], LineResult::Error(_)));
+        assert!(
+            matches!(&results[2], LineResult::Error(e) if e.short() == "calls itself"),
+            "expected calls itself on line 3, got {:?}",
+            results[2]
+        );
     }
 }

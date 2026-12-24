@@ -21,6 +21,11 @@ const CAPTION: &str = "One unit per line. Esc closes.";
 /// like somewhere to type.
 const MIN_LINES: usize = 5;
 
+fn converter_gutter_width(longest: usize, available_width: f32) -> f32 {
+    let max = (available_width * MAX_GUTTER_FRACTION).max(0.0);
+    (longest as f32 * CHAR_WIDTH + GUTTER_PAD).clamp(MIN_GUTTER.min(max), max)
+}
+
 /// The converters page: `text` to edit, and beside each line what the unit
 /// is worth, or why it can't be used. An error on the line being typed
 /// waits [`ERROR_HOLD`], as in a document.
@@ -53,8 +58,7 @@ pub(crate) fn converters_page(
                 .map(|worth| worth.chars().count())
                 .max()
                 .unwrap_or(0);
-            let gutter_width = (longest as f32 * CHAR_WIDTH + GUTTER_PAD)
-                .clamp(MIN_GUTTER, available_width * MAX_GUTTER_FRACTION);
+            let gutter_width = converter_gutter_width(longest, available_width);
             let text_width = (available_width - gutter_width - COLUMN_GAP).max(100.0);
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                 let job = layout_job(ui.ctx(), buf.as_str(), wrap_width, palette);
@@ -130,4 +134,24 @@ pub(crate) fn converters_page(
 
     ui.add_space(MODAL_GAP);
     status_text(ui, CAPTION, palette.comment);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converter_gutter_width_handles_narrow_and_zero_widths() {
+        assert_eq!(converter_gutter_width(10, 0.0), 0.0);
+        assert_eq!(converter_gutter_width(10, -10.0), 0.0);
+        assert_eq!(
+            converter_gutter_width(10, 100.0),
+            100.0 * MAX_GUTTER_FRACTION
+        );
+        assert_eq!(
+            converter_gutter_width(10, 199.0),
+            199.0 * MAX_GUTTER_FRACTION
+        );
+        assert!(converter_gutter_width(10, 400.0) >= MIN_GUTTER);
+    }
 }
